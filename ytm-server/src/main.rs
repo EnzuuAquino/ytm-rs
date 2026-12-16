@@ -7,6 +7,7 @@
 mod audio;
 mod auth;
 mod dto;
+mod pwa;
 mod range;
 
 use std::net::SocketAddr;
@@ -34,6 +35,8 @@ struct App {
     api: Arc<Api>,
     streams: Arc<audio::Streams>,
     token: String,
+    /// The built phone app's files.
+    pwa: PathBuf,
 }
 
 type Shared = Arc<App>;
@@ -89,6 +92,16 @@ fn check_video_id(id: &str) -> Result<(), Error> {
 async fn require_token(State(app): State<Shared>, req: Request, next: Next) -> Response {
     let authorization = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
     if !auth::allowed(&app.token, authorization, req.uri().query()) {
+        // What came, without giving it away: enough to tell a stale or cut key from a typo.
+        let hint = match auth::presented(authorization, req.uri().query()) {
+            None => "none".to_owned(),
+            Some(t) => {
+                let head: String = t.chars().take(4).collect();
+                let tail: String = t.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+                format!("{} chars, {head}…{tail}", t.chars().count())
+            }
+        };
+        log::warn!("{} {}: wrong token ({hint})", req.method(), req.uri().path());
         return Error(StatusCode::UNAUTHORIZED, "missing or wrong token".into()).into_response();
     }
     next.run(req).await
@@ -103,8 +116,26 @@ async fn log_request(req: Request, next: Next) -> Response {
     resp
 }
 
+/// The test page from Block 3.
 async fn page() -> impl IntoResponse {
     (no_store(), Html(PAGE))
+}
+
+/// The phone app's page and files, or the test page at `/` while the app isn't built.
+async fn app_files(State(app): State<Shared>, req: Request) -> Response {
+    let path = req.uri().path();
+    if let Some(resp) = pwa::serve(&app.pwa, path).await {
+        return resp;
+    }
+    if path == "/" {
+        return page().await.into_response();
+    }
+    (StatusCode::NOT_FOUND, no_store(), "not found").into_response()
+}
+
+/// Answers when the token is right: the app checks a key with it before keeping it.
+async fn ping() -> impl IntoResponse {
+    (no_store(), Json(serde_json::json!({ "ok": true })))
 }
 
 async fn health() -> impl IntoResponse {
@@ -197,6 +228,7 @@ async fn audio(State(app): State<Shared>, Path(id): Path<String>, method: Method
 
 fn router(app: Shared) -> Router {
     let api = Router::new()
+        .route("/ping", get(ping))
         .route("/search", get(search))
         .route("/album/{id}", get(album))
         .route("/artist/{id}", get(artist))
@@ -206,9 +238,10 @@ fn router(app: Shared) -> Router {
         .fallback(|| async { Error(StatusCode::NOT_FOUND, "no such endpoint".into()) })
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()
-        .route("/", get(page))
+        .route("/test", get(page))
         .route("/health", get(health))
         .nest("/api", api)
+        .fallback(get(app_files))
         .layer(middleware::from_fn(log_request))
         .with_state(app)
 }
@@ -225,11 +258,18 @@ async fn main() -> anyhow::Result<()> {
         log::warn!("listening on {addr}, not only this computer: anyone who can reach it and has the token can use it");
     }
     let api = Arc::new(Api::new(&dir));
-    let app = Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, token });
+    let pwa = pwa::dir();
+    let app = Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, token, pwa });
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!("data in {}", dir.display());
     log::info!("listening on http://{addr}");
-    log::info!("test page: http://{addr}/?token={}", app.token);
+    if pwa::built(&app.pwa) {
+        log::info!("phone app from {}", app.pwa.display());
+        log::info!("app: http://{addr}/?token={}", app.token);
+    } else {
+        log::warn!("phone app not built ({} has no index.html): run `npm run build` in pwa/", app.pwa.display());
+    }
+    log::info!("test page: http://{addr}/test?token={}", app.token);
     axum::serve(listener, router(app)).with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;
         log::info!("stopping");
@@ -254,10 +294,14 @@ mod tests {
 
     const T: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
-    fn app() -> Router {
+    fn app_with(pwa: PathBuf) -> Router {
         let dir = std::env::temp_dir().join("ytm-server-router-test");
         let api = Arc::new(Api::new(&dir));
-        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, token: T.to_owned() }))
+        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, token: T.to_owned(), pwa }))
+    }
+
+    fn app() -> Router {
+        app_with(std::env::temp_dir().join("ytm-server-no-pwa"))
     }
 
     async fn status(uri: &str, bearer: Option<&str>) -> StatusCode {
@@ -273,11 +317,35 @@ mod tests {
     async fn open_routes_need_no_token() {
         assert_eq!(status("/health", None).await, StatusCode::OK);
         assert_eq!(status("/", None).await, StatusCode::OK);
+        assert_eq!(status("/test", None).await, StatusCode::OK);
+        assert_eq!(status("/nothing.js", None).await, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn serves_the_built_app() {
+        use tower::ServiceExt;
+        let dir = std::env::temp_dir().join(format!("ytm-server-pwa-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "<p>app</p>").unwrap();
+        std::fs::write(dir.join("assets").join("index-x.js"), "1").unwrap();
+        let get = |uri: &str| Request::builder().uri(uri).body(Body::empty()).unwrap();
+        let r = app_with(dir.clone()).oneshot(get("/")).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "no-cache");
+        let r = app_with(dir.clone()).oneshot(get("/assets/index-x.js")).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(r.headers()[header::CACHE_CONTROL].to_str().unwrap().contains("immutable"));
+        assert_eq!(app_with(dir.clone()).oneshot(get("/../Cargo.toml")).await.unwrap().status(), StatusCode::NOT_FOUND);
+        // The API stays behind the token, and unknown API paths stay JSON 404s.
+        assert_eq!(app_with(dir.clone()).oneshot(get("/api/search?q=x")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn api_needs_the_token() {
-        for uri in ["/api/search?q=x", "/api/resolve/dQw4w9WgXcQ", "/api/audio/dQw4w9WgXcQ", "/api/album/x", "/api/artist/x", "/api/playlist/x"] {
+        assert_eq!(status("/api/ping", Some(T)).await, StatusCode::OK);
+        for uri in ["/api/ping", "/api/search?q=x", "/api/resolve/dQw4w9WgXcQ", "/api/audio/dQw4w9WgXcQ", "/api/album/x", "/api/artist/x", "/api/playlist/x"] {
             assert_eq!(status(uri, None).await, StatusCode::UNAUTHORIZED, "{uri}");
             assert_eq!(status(uri, Some("wrong")).await, StatusCode::UNAUTHORIZED, "{uri}");
             assert_eq!(status(&format!("{uri}{}token=nope", if uri.contains('?') { '&' } else { '?' }), None).await, StatusCode::UNAUTHORIZED, "{uri}");

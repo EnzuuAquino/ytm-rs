@@ -13,7 +13,7 @@ cargo run -p ytm-server --release
 Al arrancar muestra en el log la URL de prueba con el token:
 
 ```
-test page: http://127.0.0.1:8787/?token=<token>
+test page: http://127.0.0.1:8787/test?token=<token>
 ```
 
 Abrila en el navegador de la PC, buscá una canción y hacé clic para escucharla. Se detiene con Ctrl+C.
@@ -37,8 +37,10 @@ Todos `GET`. Responden JSON; los errores son `{"error": "..."}` (400 entrada inv
 
 | Ruta | Qué hace |
 |---|---|
-| `/` | Página de prueba (sin token; el token va en la URL). |
+| `/` | La PWA del Bloque 4 si está compilada; si no, la página de prueba. |
+| `/test` | Página de prueba (sin token; el token va en la URL). |
 | `/health` | `{"ok": true}`, sin token. |
+| `/api/ping` | `{"ok": true}` si el token es correcto (la PWA lo usa para probar la clave). |
 | `/api/search?q=` | `{songs, albums, artists}`: canciones, más tarjetas de álbumes y artistas. |
 | `/api/album/{id}` | Álbum (`MPREb_…`) con sus canciones. |
 | `/api/artist/{id}` | Artista (`UC…`): top, lanzamientos, videos, playlists, similares. |
