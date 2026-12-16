@@ -1,0 +1,236 @@
+//! Songs' audio: resolved signed out (as the app does, `src/backend.rs`'s
+//! `visionos_stream` and `resolve_from`), kept a while, and passed on from googlevideo in
+//! ranges (googlevideo's `&range=a-b` with the resolving client's User-Agent, as the app's
+//! `src/stream.rs` fetches it). The googlevideo URL never leaves this server.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use ytm_core::innertube::{self, Want};
+use ytm_core::ytmapi::Api;
+
+/// How long a resolved stream is used. googlevideo's URLs last about 6 h.
+const TTL: Duration = Duration::from_secs(4 * 3600);
+/// Most streams kept at once.
+const KEPT: usize = 500;
+/// Each request to googlevideo asks for at most this much; a longer range is fetched as
+/// several, one after another, as it's sent on.
+pub const CHUNK: u64 = 1024 * 1024;
+/// A request to googlevideo that sends nothing for this long has failed.
+const STALL: Duration = Duration::from_secs(20);
+
+pub struct Stream {
+    url: String,
+    pub size: u64,
+    /// The User-Agent of the client that resolved it, which googlevideo checks.
+    ua: &'static str,
+    pub mime: &'static str,
+    pub duration_ms: u64,
+    pub loudness_db: Option<f32>,
+    /// Which player answered: "visionOS" or "iOS Producer".
+    pub source: &'static str,
+}
+
+impl Stream {
+    fn from(s: innertube::Stream, ua: &'static str, source: &'static str) -> Self {
+        Self {
+            url: s.url,
+            size: s.size,
+            ua,
+            mime: if s.opus { "audio/webm" } else { "audio/mp4" },
+            duration_ms: s.duration_ms,
+            loudness_db: s.loudness_db,
+            source,
+        }
+    }
+}
+
+/// googlevideo refused the URL (403): it has expired, or was resolved from another address.
+#[derive(Debug)]
+struct Expired;
+
+impl std::fmt::Display for Expired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("googlevideo refused the stream's URL (403)")
+    }
+}
+
+impl std::error::Error for Expired {}
+
+#[derive(Debug)]
+struct Stalled;
+
+impl std::fmt::Display for Stalled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("googlevideo stopped sending")
+    }
+}
+
+impl std::error::Error for Stalled {}
+
+pub struct Streams {
+    api: Arc<Api>,
+    kept: Mutex<HashMap<String, (Arc<Stream>, Instant)>>,
+    /// One resolve per song at a time: the page asks for its info and its audio at once.
+    resolving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl Streams {
+    pub fn new(api: Arc<Api>) -> Self {
+        Self { api, kept: Default::default(), resolving: Default::default() }
+    }
+
+    fn cached(&self, id: &str) -> Option<Arc<Stream>> {
+        let kept = self.kept.lock().unwrap();
+        kept.get(id).filter(|(_, at)| at.elapsed() < TTL).map(|(s, _)| s.clone())
+    }
+
+    /// The song's stream: kept, or resolved now.
+    pub async fn get(&self, id: &str) -> anyhow::Result<Arc<Stream>> {
+        if let Some(s) = self.cached(id) {
+            return Ok(s);
+        }
+        let lock = self.resolving.lock().unwrap().entry(id.to_owned()).or_default().clone();
+        let _held = lock.lock().await;
+        if let Some(s) = self.cached(id) {
+            return Ok(s);
+        }
+        let got = self.resolve(id).await;
+        self.resolving.lock().unwrap().remove(id);
+        let s = Arc::new(got?);
+        let mut kept = self.kept.lock().unwrap();
+        kept.retain(|_, (_, at)| at.elapsed() < TTL);
+        if kept.len() >= KEPT
+            && let Some(oldest) = kept.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone())
+        {
+            kept.remove(&oldest);
+        }
+        kept.insert(id.to_owned(), (s.clone(), Instant::now()));
+        Ok(s)
+    }
+
+    /// Drops `stale` (googlevideo refused it), unless it was replaced already.
+    fn forget(&self, id: &str, stale: &Arc<Stream>) {
+        let mut kept = self.kept.lock().unwrap();
+        if kept.get(id).is_some_and(|(s, _)| Arc::ptr_eq(s, stale)) {
+            kept.remove(id);
+        }
+    }
+
+    /// visionOS (Opus or AAC); again with a fresh visitor ID, which is the usual cure; then
+    /// iOS Producer (AAC), which plays Made for Kids songs.
+    async fn resolve(&self, id: &str) -> anyhow::Result<Stream> {
+        let http = ytm_core::proxy::http();
+        let vd = self.api.visitor_data(false).await?;
+        let first = match innertube::audio_stream(&http, id, &vd, Want::Play).await {
+            Ok(s) => return Ok(Stream::from(s, innertube::UA, "visionOS")),
+            Err(e) => e,
+        };
+        log::info!("{id}: visionOS player: {first:#}; retrying with new visitor data");
+        let vd = self.api.visitor_data(true).await?;
+        let second = match innertube::audio_stream(&http, id, &vd, Want::Play).await {
+            Ok(s) => return Ok(Stream::from(s, innertube::UA, "visionOS")),
+            Err(e) => e,
+        };
+        log::info!("{id}: visionOS player again: {second:#}; trying iOS Producer");
+        match innertube::ios_producer_audio_stream(&http, id, &vd).await {
+            Ok(s) => Ok(Stream::from(s, innertube::IOS_PRODUCER_UA, "iOS Producer")),
+            Err(e) => {
+                log::warn!("{id}: iOS Producer player: {e:#}");
+                Err(second)
+            }
+        }
+    }
+
+    /// The answer to bytes `a..=b` of the song, its status checked. A refused URL is
+    /// resolved again, once; the file must keep its size (`size`).
+    async fn open(&self, id: &str, a: u64, b: u64, size: u64) -> anyhow::Result<reqwest::Response> {
+        let s = self.get(id).await?;
+        match fetch(&s, a, b).await {
+            Err(e) if e.is::<Expired>() => {
+                log::info!("{id}: stream URL refused; resolving it again");
+                self.forget(id, &s);
+                let s = self.get(id).await?;
+                anyhow::ensure!(s.size == size, "the song's file changed size ({size} → {} bytes)", s.size);
+                fetch(&s, a, b).await
+            }
+            r => r,
+        }
+    }
+
+    /// Bytes `start..=end` of the song, fetched `CHUNK` at a time as they're read. The first
+    /// request is made (and checked) before this returns, so a failure can still be
+    /// answered with an error status.
+    pub async fn body(self: &Arc<Self>, id: &str, start: u64, end: u64, size: u64) -> anyhow::Result<impl futures_util::Stream<Item = anyhow::Result<Bytes>> + Send + 'static> {
+        let mut rest: VecDeque<_> = crate::range::chunks(start, end, CHUNK).into();
+        let (a, b) = rest.pop_front().expect("a range holds a byte");
+        let first = self.open(id, a, b, size).await?;
+        let state = Body { streams: self.clone(), id: id.to_owned(), size, rest, cur: Some((first, b - a + 1)) };
+        Ok(futures_util::stream::unfold(state, Body::next))
+    }
+}
+
+struct Body {
+    streams: Arc<Streams>,
+    id: String,
+    size: u64,
+    rest: VecDeque<(u64, u64)>,
+    /// The request being read, and how many bytes it has still to send.
+    cur: Option<(reqwest::Response, u64)>,
+}
+
+impl Body {
+    fn fail(mut self, e: anyhow::Error) -> Option<(anyhow::Result<Bytes>, Self)> {
+        log::warn!("{}: audio stopped: {e:#}", self.id);
+        self.rest.clear();
+        self.cur = None;
+        Some((Err(e), self))
+    }
+
+    async fn next(mut self) -> Option<(anyhow::Result<Bytes>, Self)> {
+        loop {
+            if let Some((resp, left)) = self.cur.as_mut() {
+                match tokio::time::timeout(STALL, resp.chunk()).await {
+                    Err(_) => return self.fail(Stalled.into()),
+                    Ok(Err(e)) => return self.fail(e.without_url().into()),
+                    Ok(Ok(Some(bytes))) => {
+                        if bytes.len() as u64 > *left {
+                            return self.fail(anyhow::anyhow!("googlevideo sent more than was asked for"));
+                        }
+                        *left -= bytes.len() as u64;
+                        return Some((Ok(bytes), self));
+                    }
+                    Ok(Ok(None)) => {
+                        if *left != 0 {
+                            let left = *left;
+                            return self.fail(anyhow::anyhow!("short read: {left} bytes missing"));
+                        }
+                        self.cur = None;
+                    }
+                }
+            }
+            let (a, b) = self.rest.pop_front()?;
+            match self.streams.open(&self.id, a, b, self.size).await {
+                Ok(r) => self.cur = Some((r, b - a + 1)),
+                Err(e) => return self.fail(e),
+            }
+        }
+    }
+}
+
+/// googlevideo's answer to bytes `a..=b`. Errors leave the URL out: it carries this
+/// computer's address and signatures.
+async fn fetch(s: &Stream, a: u64, b: u64) -> anyhow::Result<reqwest::Response> {
+    let req = ytm_core::proxy::http().get(format!("{}&range={a}-{b}", s.url)).header("User-Agent", s.ua);
+    let resp = tokio::time::timeout(STALL, req.send()).await.map_err(|_| Stalled)?.map_err(reqwest::Error::without_url)?;
+    if resp.status() == reqwest::StatusCode::FORBIDDEN {
+        return Err(Expired.into());
+    }
+    let resp = resp.error_for_status().map_err(reqwest::Error::without_url)?;
+    if let Some(len) = resp.content_length() {
+        anyhow::ensure!(len == b - a + 1, "googlevideo answered {len} bytes for a range of {}", b - a + 1);
+    }
+    Ok(resp)
+}

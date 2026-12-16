@@ -1,0 +1,296 @@
+//! ytm-server: YouTube Music's search, pages and songs' audio over HTTP, signed out, for a
+//! browser on this computer. Every `/api/` request needs the token printed at start.
+//!
+//! `YTM_SERVER_ADDR` (default 127.0.0.1:8787) is where it listens; `YTM_SERVER_DATA` its
+//! data directory (default: the system's, under "ytm-server"; never the app's).
+
+mod audio;
+mod auth;
+mod dto;
+mod range;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::get;
+use serde::Deserialize;
+use ytm_core::ytm;
+use ytm_core::ytmapi::Api;
+
+const DEFAULT_ADDR: &str = "127.0.0.1:8787";
+const PAGE: &str = include_str!("../static/index.html");
+/// Songs a playlist answers with at most.
+const PLAYLIST_LIMIT: usize = 200;
+
+struct App {
+    api: Arc<Api>,
+    streams: Arc<audio::Streams>,
+    token: String,
+}
+
+type Shared = Arc<App>;
+
+/// An error answered as `{"error": "..."}`.
+struct Error(StatusCode, String);
+
+impl Error {
+    fn bad(msg: impl Into<String>) -> Self {
+        Self(StatusCode::BAD_REQUEST, msg.into())
+    }
+
+    /// YouTube Music failed to answer.
+    fn upstream(e: anyhow::Error) -> Self {
+        Self(StatusCode::BAD_GATEWAY, format!("{e:#}"))
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (self.0, no_store(), Json(serde_json::json!({ "error": self.1 }))).into_response()
+    }
+}
+
+fn no_store() -> [(header::HeaderName, &'static str); 1] {
+    [(header::CACHE_CONTROL, "no-store")]
+}
+
+fn data_dir() -> anyhow::Result<PathBuf> {
+    if let Some(d) = std::env::var_os("YTM_SERVER_DATA") {
+        return Ok(PathBuf::from(d));
+    }
+    let dirs = directories::ProjectDirs::from("", "", "ytm-server").ok_or_else(|| anyhow::anyhow!("no home directory"))?;
+    Ok(dirs.data_dir().to_path_buf())
+}
+
+/// Browse ids, playlist ids and video ids: letters, digits, `-` and `_`.
+fn check_id(id: &str) -> Result<(), Error> {
+    if id.is_empty() || id.len() > 128 || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
+        return Err(Error::bad("not a valid id"));
+    }
+    Ok(())
+}
+
+fn check_video_id(id: &str) -> Result<(), Error> {
+    check_id(id)?;
+    if id.len() != 11 {
+        return Err(Error::bad("not a valid video id"));
+    }
+    Ok(())
+}
+
+async fn require_token(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    let authorization = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if !auth::allowed(&app.token, authorization, req.uri().query()) {
+        return Error(StatusCode::UNAUTHORIZED, "missing or wrong token".into()).into_response();
+    }
+    next.run(req).await
+}
+
+/// Logs requests by path only: the query may hold the token.
+async fn log_request(req: Request, next: Next) -> Response {
+    let (method, path) = (req.method().clone(), req.uri().path().to_owned());
+    let t0 = std::time::Instant::now();
+    let resp = next.run(req).await;
+    log::info!("{method} {path} → {} ({} ms)", resp.status().as_u16(), t0.elapsed().as_millis());
+    resp
+}
+
+async fn page() -> impl IntoResponse {
+    (no_store(), Html(PAGE))
+}
+
+async fn health() -> impl IntoResponse {
+    Json(serde_json::json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: Option<String>,
+}
+
+async fn search(State(app): State<Shared>, Query(q): Query<SearchQuery>) -> Result<impl IntoResponse, Error> {
+    let q = q.q.unwrap_or_default();
+    let q = q.trim();
+    if q.is_empty() {
+        return Err(Error::bad("missing q"));
+    }
+    if q.chars().count() > 200 {
+        return Err(Error::bad("q is too long"));
+    }
+    let (songs, albums, artists) = tokio::join!(
+        ytm::search_songs(&app.api, q, false),
+        ytm::search_cards(&app.api, q, ytm::Filter::Albums, false),
+        ytm::search_cards(&app.api, q, ytm::Filter::Artists, false),
+    );
+    let songs = songs.map_err(Error::upstream)?;
+    // Songs are what's needed; albums and artists are extras.
+    let albums = albums.inspect_err(|e| log::warn!("album search: {e:#}")).unwrap_or_default();
+    let artists = artists.inspect_err(|e| log::warn!("artist search: {e:#}")).unwrap_or_default();
+    Ok((no_store(), Json(dto::Search { songs, albums, artists })))
+}
+
+async fn album(State(app): State<Shared>, Path(id): Path<String>) -> Result<impl IntoResponse, Error> {
+    check_id(&id)?;
+    let a = ytm::album(&app.api, &id).await.map_err(Error::upstream)?;
+    Ok((no_store(), Json(dto::CollectionDto::from(a))))
+}
+
+async fn artist(State(app): State<Shared>, Path(id): Path<String>) -> Result<impl IntoResponse, Error> {
+    check_id(&id)?;
+    let a = ytm::artist(&app.api, &id, false).await.map_err(Error::upstream)?;
+    Ok((no_store(), Json(dto::ArtistDto::from(a))))
+}
+
+async fn playlist(State(app): State<Shared>, Path(id): Path<String>) -> Result<impl IntoResponse, Error> {
+    check_id(&id)?;
+    // A browse id ("VL…") names the same playlist.
+    let id = id.strip_prefix("VL").filter(|s| !s.is_empty()).unwrap_or(&id);
+    let p = ytm::playlist(&app.api, id, false, Some(PLAYLIST_LIMIT)).await.map_err(Error::upstream)?;
+    Ok((no_store(), Json(dto::CollectionDto::from(p))))
+}
+
+async fn resolve(State(app): State<Shared>, Path(id): Path<String>) -> Result<impl IntoResponse, Error> {
+    check_video_id(&id)?;
+    let s = app.streams.get(&id).await.map_err(Error::upstream)?;
+    let r = dto::Resolved { mime: s.mime, size: s.size, duration_ms: s.duration_ms, loudness_db: s.loudness_db, source: s.source };
+    Ok((no_store(), Json(r)))
+}
+
+async fn audio(State(app): State<Shared>, Path(id): Path<String>, method: Method, headers: HeaderMap) -> Result<Response, Error> {
+    check_video_id(&id)?;
+    let s = app.streams.get(&id).await.map_err(Error::upstream)?;
+    let size = s.size;
+    let wanted = range::parse(headers.get(header::RANGE).and_then(|v| v.to_str().ok()), size);
+    let mut resp = Response::builder()
+        .header(header::CONTENT_TYPE, s.mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "no-store");
+    let (status, start, end) = match wanted {
+        range::Wanted::Unsatisfiable => {
+            let r = resp.status(StatusCode::RANGE_NOT_SATISFIABLE).header(header::CONTENT_RANGE, range::unsatisfied(size)).body(Body::empty());
+            return Ok(r.expect("valid headers"));
+        }
+        range::Wanted::Whole if size == 0 => {
+            return Ok(resp.header(header::CONTENT_LENGTH, 0).body(Body::empty()).expect("valid headers"));
+        }
+        range::Wanted::Whole => (StatusCode::OK, 0, size - 1),
+        range::Wanted::Part { start, end } => {
+            resp = resp.header(header::CONTENT_RANGE, range::content_range(start, end, size));
+            (StatusCode::PARTIAL_CONTENT, start, end)
+        }
+    };
+    resp = resp.status(status).header(header::CONTENT_LENGTH, HeaderValue::from(end - start + 1));
+    if method == Method::HEAD {
+        return Ok(resp.body(Body::empty()).expect("valid headers"));
+    }
+    let body = app.streams.body(&id, start, end, size).await.map_err(Error::upstream)?;
+    Ok(resp.body(Body::from_stream(body)).expect("valid headers"))
+}
+
+fn router(app: Shared) -> Router {
+    let api = Router::new()
+        .route("/search", get(search))
+        .route("/album/{id}", get(album))
+        .route("/artist/{id}", get(artist))
+        .route("/playlist/{id}", get(playlist))
+        .route("/resolve/{id}", get(resolve))
+        .route("/audio/{id}", get(audio))
+        .fallback(|| async { Error(StatusCode::NOT_FOUND, "no such endpoint".into()) })
+        .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
+    Router::new()
+        .route("/", get(page))
+        .route("/health", get(health))
+        .nest("/api", api)
+        .layer(middleware::from_fn(log_request))
+        .with_state(app)
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    ytm_core::i18n::init(None);
+    let dir = data_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let token = auth::load_or_create(&dir)?;
+    let addr: SocketAddr = std::env::var("YTM_SERVER_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned()).parse()?;
+    if !addr.ip().is_loopback() {
+        log::warn!("listening on {addr}, not only this computer: anyone who can reach it and has the token can use it");
+    }
+    let api = Arc::new(Api::new(&dir));
+    let app = Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, token });
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    log::info!("data in {}", dir.display());
+    log::info!("listening on http://{addr}");
+    log::info!("test page: http://{addr}/?token={}", app.token);
+    axum::serve(listener, router(app)).with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+        log::info!("stopping");
+    }).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_ids() {
+        assert!(check_id("MPREb_abc-123").is_ok());
+        assert!(check_id("").is_err());
+        assert!(check_id("../etc").is_err());
+        assert!(check_id("a b").is_err());
+        assert!(check_video_id("dQw4w9WgXcQ").is_ok());
+        assert!(check_video_id("dQw4w9WgXc").is_err());
+        assert!(check_video_id("dQw4w9WgXc?").is_err());
+    }
+
+    const T: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    fn app() -> Router {
+        let dir = std::env::temp_dir().join("ytm-server-router-test");
+        let api = Arc::new(Api::new(&dir));
+        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, token: T.to_owned() }))
+    }
+
+    async fn status(uri: &str, bearer: Option<&str>) -> StatusCode {
+        use tower::ServiceExt;
+        let mut req = Request::builder().uri(uri);
+        if let Some(b) = bearer {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {b}"));
+        }
+        app().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn open_routes_need_no_token() {
+        assert_eq!(status("/health", None).await, StatusCode::OK);
+        assert_eq!(status("/", None).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn api_needs_the_token() {
+        for uri in ["/api/search?q=x", "/api/resolve/dQw4w9WgXcQ", "/api/audio/dQw4w9WgXcQ", "/api/album/x", "/api/artist/x", "/api/playlist/x"] {
+            assert_eq!(status(uri, None).await, StatusCode::UNAUTHORIZED, "{uri}");
+            assert_eq!(status(uri, Some("wrong")).await, StatusCode::UNAUTHORIZED, "{uri}");
+            assert_eq!(status(&format!("{uri}{}token=nope", if uri.contains('?') { '&' } else { '?' }), None).await, StatusCode::UNAUTHORIZED, "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn bad_requests_fail_before_reaching_youtube() {
+        // Answered without the network: the token is right, the request isn't.
+        assert_eq!(status("/api/search", Some(T)).await, StatusCode::BAD_REQUEST);
+        assert_eq!(status("/api/search?q=%20", Some(T)).await, StatusCode::BAD_REQUEST);
+        assert_eq!(status("/api/resolve/short", Some(T)).await, StatusCode::BAD_REQUEST);
+        assert_eq!(status(&format!("/api/audio/bad%21id%21%21%21?token={T}"), None).await, StatusCode::BAD_REQUEST);
+        assert_eq!(status("/api/album/a.b", Some(T)).await, StatusCode::BAD_REQUEST);
+    }
+}

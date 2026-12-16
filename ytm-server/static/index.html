@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ytm-server · prueba</title>
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0 auto; max-width: 720px; padding: 16px; background: #111; color: #eee; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; padding: 8px; font-size: 15px; border-radius: 6px; border: 1px solid #444; background: #222; color: #eee; }
+  button { padding: 8px 14px; font-size: 15px; border-radius: 6px; border: 0; background: #c00; color: #fff; cursor: pointer; }
+  audio { width: 100%; margin: 12px 0 4px; }
+  #now, #info, #msg { font-size: 13px; color: #aaa; min-height: 1.2em; }
+  #msg.err { color: #f66; }
+  ul { list-style: none; padding: 0; margin: 12px 0; }
+  li { display: flex; gap: 10px; align-items: center; padding: 6px; border-radius: 6px; cursor: pointer; }
+  li:hover { background: #222; }
+  li img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; background: #333; }
+  li .t { flex: 1; min-width: 0; }
+  li .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li .a, li .d { color: #999; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>ytm-server · página de prueba</h1>
+<form id="f"><input id="q" placeholder="Buscar canciones" autofocus><button>Buscar</button></form>
+<div id="msg"></div>
+<audio id="player" controls></audio>
+<div id="now"></div>
+<div id="info"></div>
+<ul id="list"></ul>
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("token") || "";
+const $ = (id) => document.getElementById(id);
+const msg = (text, err) => { $("msg").textContent = text; $("msg").className = err ? "err" : ""; };
+if (!token) msg("Falta el token: abrí la URL que muestra el servidor al arrancar (…/?token=…).", true);
+
+async function api(path) {
+  const r = await fetch(path, { headers: { Authorization: "Bearer " + token } });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
+  return body;
+}
+
+const fmt = (s) => s == null ? "" : Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+const thumb = (thumbs) => (thumbs && thumbs.length ? thumbs[0].url : "");
+
+function row(track) {
+  const li = document.createElement("li");
+  const img = document.createElement("img");
+  img.src = thumb(track.thumbs); img.alt = ""; img.loading = "lazy";
+  const t = document.createElement("div"); t.className = "t";
+  const title = document.createElement("div"); title.textContent = track.title;
+  const artist = document.createElement("div"); artist.className = "a";
+  artist.textContent = (track.artists || []).map((a) => a.name).join(", ") + (track.album ? " · " + track.album.name : "");
+  t.append(title, artist);
+  const d = document.createElement("div"); d.className = "d"; d.textContent = fmt(track.duration);
+  li.append(img, t, d);
+  li.onclick = () => play(track);
+  return li;
+}
+
+async function play(track) {
+  $("now").textContent = "▶ " + track.title + " — " + (track.artists || []).map((a) => a.name).join(", ");
+  $("info").textContent = "Resolviendo…";
+  const player = $("player");
+  player.src = "/api/audio/" + encodeURIComponent(track.id) + "?token=" + encodeURIComponent(token);
+  player.play().catch((e) => msg("No se pudo reproducir: " + e.message, true));
+  try {
+    const r = await api("/api/resolve/" + encodeURIComponent(track.id));
+    const kb = r.duration_ms ? Math.round(r.size * 8 / r.duration_ms) : 0;
+    $("info").textContent = `${r.mime} · ${(r.size / 1048576).toFixed(1)} MB · ~${kb} kbps · ${fmt(Math.round(r.duration_ms / 1000))}` +
+      (r.loudness_db != null ? ` · ${r.loudness_db.toFixed(1)} dB` : "") + ` · ${r.source}`;
+  } catch (e) {
+    $("info").textContent = "Error al resolver: " + e.message;
+  }
+}
+
+$("f").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const q = $("q").value.trim();
+  if (!q) return;
+  msg("Buscando…");
+  $("list").replaceChildren();
+  try {
+    const r = await api("/api/search?q=" + encodeURIComponent(q));
+    $("list").replaceChildren(...r.songs.map(row));
+    msg(r.songs.length + " canciones");
+  } catch (e) {
+    msg("Error: " + e.message, true);
+  }
+};
+$("player").onerror = () => msg("Error del reproductor (código " + ($("player").error && $("player").error.code) + ")", true);
+</script>
+</body>
+</html>
