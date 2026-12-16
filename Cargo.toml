@@ -6,7 +6,14 @@ license = "GPL-3.0-only"
 repository = "https://github.com/grapedjuice/ytm-rs"
 description = "Native YouTube Music client"
 
+[workspace]
+members = ["ytm-core"]
+# The jam and lyrics relays are Cloudflare Workers with their own lockfiles.
+exclude = ["server", "lyrics-server"]
+
 [dependencies]
+# YouTube Music's API, models, links, languages, sign-in vault and proxy (ytm-core/).
+ytm-core = { path = "ytm-core" }
 anyhow = "1.0.104"
 base64 = "0.22.1"
 bytes = "1.12.1"
@@ -19,14 +26,12 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
 env_logger = { version = "0.11.11", default-features = false, features = ["humantime"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
-localzone = "0.3.1"
 log = "0.4.34"
 memmap2 = "0.9.11"
 raw-window-handle = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
 rubato = "5.1.0"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
-rquickjs = "0.14.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
 skrifa = "0.44.0"
@@ -60,9 +65,7 @@ unicode-bidi = "0.3"
 unicode-segmentation = "1.13.3"
 # System-wide media shortcuts (hotkeys.rs).
 global-hotkey = "0.9"
-# The interface in the listener's language, from locales/, built in (i18n.rs).
-fluent-templates = "0.15.1"
-# The system's languages, for the default one.
+# The system's languages.
 sys-locale = "0.3.2"
 # The lyrics cache's files (lyrics_cache.rs); already built for zip.
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }

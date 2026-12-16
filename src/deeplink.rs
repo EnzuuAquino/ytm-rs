@@ -29,44 +29,6 @@ const HERE_MSG: &str = "here";
 /// don't hand over to it. (Relaunches now wait for it to exit: see `update::wait_for_predecessor`.)
 const RELAUNCH_FLAG: &str = "--relaunch";
 
-/// The room code in a launch argument, if it is a jam link:
-/// `ytm-rs://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
-pub fn parse(arg: &str) -> Option<String> {
-    let arg = arg.trim().trim_matches('"');
-    let (scheme, rest) = arg.split_once("://")?;
-    let rest = rest.split('#').next().unwrap_or("");
-    if scheme.eq_ignore_ascii_case("ytm-rs") {
-        // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
-        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let path = path.trim_end_matches('/');
-        let (host, code) = path.split_once('/').unwrap_or((path, ""));
-        if !host.eq_ignore_ascii_case("jam") {
-            return None;
-        }
-        if !code.is_empty() {
-            return normalize(code);
-        }
-        return query_param(query, "c").and_then(normalize);
-    }
-    if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") {
-        let (path, query) = rest.split_once('?')?;
-        let lower = path.to_ascii_lowercase();
-        let path = lower.trim_end_matches('/').trim_end_matches("/index.html");
-        if path != "grapedjuice.github.io/ytm-rs/jam" {
-            return None;
-        }
-        return query_param(query, "c").and_then(normalize);
-    }
-    None
-}
-
-fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
-    query.split('&').find_map(|kv| {
-        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-        (k == name).then_some(v)
-    })
-}
-
 /// The first link among the process arguments, and the message that hands it to a
 /// running instance.
 pub fn from_args() -> Option<(Link, String)> {
@@ -472,44 +434,6 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn app_protocol() {
-        assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
-        assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("\"ytm-rs://jam/ABC234\"").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/?c=xyz789").as_deref(), Some("XYZ789"));
-    }
-
-    #[test]
-    fn share_link() {
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam?c=abc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
-    }
-
-    #[test]
-    fn rejects() {
-        for bad in [
-            "",
-            "%1",
-            "ABC234",
-            "ytm-rs://jam/",
-            "ytm-rs://jam/ABC23",      // too short
-            "ytm-rs://jam/ABC2345",    // too long
-            "ytm-rs://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
-            "ytm-rs://jam/ABC234/xyz", // extra path
-            "ytm-rs://room/ABC234",
-            "https://example.com/ytm-rs/jam/?c=ABC234",
-            "https://grapedjuice.github.io/ytm-rs/?c=ABC234",
-            "https://grapedjuice.github.io/ytm-rs/jam/",
-            "--login",
-        ] {
-            assert_eq!(parse(bad), None, "{bad}");
-        }
-    }
 
     #[test]
     fn queue() {

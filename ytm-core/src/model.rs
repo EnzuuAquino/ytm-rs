@@ -7,25 +7,6 @@ pub struct Thumb {
     pub height: u32,
 }
 
-impl Thumb {
-    /// UV rect that shows a centred square of this image, trimming the letterboxing of
-    /// 4:3 video thumbnails and the sides of 16:9 ones.
-    pub fn square_uv(&self) -> egui::Rect {
-        use egui::{pos2, Rect};
-        let ratio = if self.height > 0 { self.width as f32 / self.height as f32 } else { 1.0 };
-        if ratio > 1.6 {
-            let w = 1.0 / ratio;
-            Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
-        } else if ratio > 1.2 {
-            // 16:9 picture inside a 4:3 frame: content is the middle 75% vertically.
-            let w = 0.75 / ratio;
-            Rect::from_min_max(pos2(0.5 - w / 2.0, 0.125), pos2(0.5 + w / 2.0, 0.875))
-        } else {
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Link {
     pub name: String,
@@ -83,7 +64,7 @@ pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
     thumbs.iter().filter(|t| t.width >= min_px).min_by_key(|t| t.width).or_else(|| thumbs.iter().max_by_key(|t| t.width))
 }
 
-/// The square region of a `w × h` image that [`Thumb::square_uv`] shows, as
+/// The square region of a `w × h` image that the app's `ThumbExt::square_uv` shows, as
 /// `(x, y, side)` in pixels: `None` when the image already is that square (or close
 /// enough that nothing shows). Image work that doesn't run through a texture's UV —
 /// the backdrop's colours — crops with this first, so what it reads matches the
