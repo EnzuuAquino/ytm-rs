@@ -7,7 +7,7 @@ repository = "https://github.com/grapedjuice/ytm-rs"
 description = "Native YouTube Music client"
 
 [workspace]
-members = ["ytm-core"]
+members = ["ytm-core", "ytm-server"]
 # The jam and lyrics relays are Cloudflare Workers with their own lockfiles.
 exclude = ["server", "lyrics-server"]
 
