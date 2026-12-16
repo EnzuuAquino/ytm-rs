@@ -2,12 +2,11 @@
 
 // First: its tr! is used everywhere after.
 #[macro_use]
-mod i18n;
+extern crate ytm_core;
 mod appicon;
 mod autostart;
 mod fullscreen;
 mod hls;
-mod proxy;
 mod renderer;
 mod rtss;
 mod airplay;
@@ -29,23 +28,18 @@ mod downloads;
 mod hotkeys;
 mod images;
 mod jam;
-mod innertube;
-mod jsc;
 mod lastfm;
 mod scrobble_store;
 #[cfg(test)]
 mod scrobble_tests;
 mod login;
-mod link;
 mod listenbrainz;
-mod locale;
 mod lyrics;
 mod lyrics_cache;
 #[cfg(target_os = "macos")]
 mod macos;
 mod m4a;
 mod media;
-mod model;
 mod node;
 mod notify;
 mod open;
@@ -64,11 +58,31 @@ mod turnstile;
 mod ui;
 mod update;
 mod video;
-mod webmusic;
 mod ytdlp;
-mod ytm;
-mod vault;
-mod ytmapi;
+mod egui_ext;
+mod proxy_webview;
+
+// The API, its pages and data types, links, languages and the app's text, the sign-in
+// vault and the proxy live in ytm-core; these keep their `crate::` paths here.
+pub use ytm_core::{i18n, innertube, jsc, locale, tr, unix_ms, unix_secs, vault, webmusic, ytm, ytmapi};
+
+/// ytm-core's links, and the one pasted into an egui text field.
+pub mod link {
+    pub use crate::egui_ext::pasted;
+    pub use ytm_core::link::*;
+}
+
+/// ytm-core's data types, and what egui draws them with.
+pub mod model {
+    pub use crate::egui_ext::ThumbExt;
+    pub use ytm_core::model::*;
+}
+
+/// ytm-core's proxy, and the sign-in webviews told about it.
+pub mod proxy {
+    pub use crate::proxy_webview::webview;
+    pub use ytm_core::proxy::*;
+}
 
 use std::sync::{Arc, OnceLock};
 
@@ -458,16 +472,6 @@ static WAYLAND: OnceLock<(bool, bool)> = OnceLock::new();
 /// watch for keys in the background there.
 pub fn wayland_session() -> bool {
     WAYLAND.get().is_some_and(|w| w.0)
-}
-
-/// Milliseconds since 1970, by the system clock (0 should it be set before then).
-pub fn unix_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
-
-/// Seconds since 1970, by the system clock.
-pub fn unix_secs() -> u64 {
-    unix_ms() / 1000
 }
 
 /// This run's window is a Wayland one (known before the window exists).

@@ -45,7 +45,7 @@ You need [Rust](https://rustup.rs) to build the app from source:
 cargo run
 ```
 
-Then pick your language in **Settings › General › Language** and restart. `LANGUAGES` in `src/i18n.rs` sets the order in both the interface and lyrics language pickers. Each entry pairs a catalog locale with the lyrics translation service's language code.
+Then pick your language in **Settings › General › Language** and restart. `LANGUAGES` in `ytm-core/src/i18n.rs` sets the order in both the interface and lyrics language pickers. Each entry pairs a catalog locale with the lyrics translation service's language code.
 
 `cargo test i18n` checks that every file reads correctly.
 

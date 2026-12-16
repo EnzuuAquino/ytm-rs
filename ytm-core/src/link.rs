@@ -18,14 +18,9 @@ pub fn parse(text: &str) -> Option<Link> {
     text.split_whitespace().find_map(parse_one)
 }
 
-/// The first link pasted among `events`.
-pub fn pasted(events: &[egui::Event]) -> Option<Link> {
-    events.iter().find_map(|e| if let egui::Event::Paste(text) = e { parse(text) } else { None })
-}
-
 fn parse_one(word: &str) -> Option<Link> {
     let word = word.trim_matches(['<', '>', '(', ')', '"', '\'', ',', '.', '!', ';']);
-    if let Some(code) = crate::deeplink::parse(word) {
+    if let Some(code) = jam::parse(word) {
         return Some(Link::Jam(code));
     }
     let rest = match word.split_once("://") {
@@ -101,6 +96,103 @@ fn is_id(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Jam links and room codes: what the app is launched with or handed
+/// (`ytm-rs://jam/CODE`, the https share link), and the codes themselves.
+pub mod jam {
+    /// Room codes: no 0/O, 1/I/L, so they survive being read out loud.
+    pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    pub const CODE_LEN: usize = 6;
+
+    /// `code` cleaned up (case, spaces, dashes) if it's a valid room code: the 6 characters
+    /// themselves, or Morphe Music's 8-character form of them, `JM` in front (`JMAB-C234`).
+    pub fn normalize_code(code: &str) -> Option<String> {
+        let c: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_ascii_uppercase();
+        let key = if c.len() == CODE_LEN + 2 { c.strip_prefix("JM")? } else { &c };
+        (key.len() == CODE_LEN && key.chars().all(|ch| ALPHABET.contains(ch))).then(|| key.to_owned())
+    }
+
+    /// The room code in a launch argument, if it is a jam link:
+    /// `ytm-rs://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
+    pub fn parse(arg: &str) -> Option<String> {
+        let arg = arg.trim().trim_matches('"');
+        let (scheme, rest) = arg.split_once("://")?;
+        let rest = rest.split('#').next().unwrap_or("");
+        if scheme.eq_ignore_ascii_case("ytm-rs") {
+            // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
+            let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+            let path = path.trim_end_matches('/');
+            let (host, code) = path.split_once('/').unwrap_or((path, ""));
+            if !host.eq_ignore_ascii_case("jam") {
+                return None;
+            }
+            if !code.is_empty() {
+                return normalize_code(code);
+            }
+            return query_param(query, "c").and_then(normalize_code);
+        }
+        if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") {
+            let (path, query) = rest.split_once('?')?;
+            let lower = path.to_ascii_lowercase();
+            let path = lower.trim_end_matches('/').trim_end_matches("/index.html");
+            if path != "grapedjuice.github.io/ytm-rs/jam" {
+                return None;
+            }
+            return query_param(query, "c").and_then(normalize_code);
+        }
+        None
+    }
+
+    fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+        query.split('&').find_map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            (k == name).then_some(v)
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn app_protocol() {
+            assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
+            assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
+            assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
+            assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));
+            assert_eq!(parse("\"ytm-rs://jam/ABC234\"").as_deref(), Some("ABC234"));
+            assert_eq!(parse("ytm-rs://jam/?c=xyz789").as_deref(), Some("XYZ789"));
+        }
+
+        #[test]
+        fn share_link() {
+            assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234").as_deref(), Some("ABC234"));
+            assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam?c=abc234").as_deref(), Some("ABC234"));
+            assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
+        }
+
+        #[test]
+        fn rejects() {
+            for bad in [
+                "",
+                "%1",
+                "ABC234",
+                "ytm-rs://jam/",
+                "ytm-rs://jam/ABC23",      // too short
+                "ytm-rs://jam/ABC2345",    // too long
+                "ytm-rs://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
+                "ytm-rs://jam/ABC234/xyz", // extra path
+                "ytm-rs://room/ABC234",
+                "https://example.com/ytm-rs/jam/?c=ABC234",
+                "https://grapedjuice.github.io/ytm-rs/?c=ABC234",
+                "https://grapedjuice.github.io/ytm-rs/jam/",
+                "--login",
+            ] {
+                assert_eq!(parse(bad), None, "{bad}");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,14 +265,6 @@ mod tests {
     fn jams() {
         assert_eq!(parse("ytm-rs://jam/ABC234"), Some(Link::Jam("ABC234".into())));
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
-    }
-
-    #[test]
-    fn a_link_among_what_was_pasted() {
-        let paste = |t: &str| egui::Event::Paste(t.into());
-        assert_eq!(pasted(&[paste("some words"), egui::Event::Copy, paste("see youtu.be/lYBUbBu4W08")]), song_link("lYBUbBu4W08", None));
-        assert_eq!(pasted(&[paste("some words"), egui::Event::Text("youtu.be/lYBUbBu4W08".into())]), None);
-        assert_eq!(parse("listen to this: https://youtu.be/lYBUbBu4W08!"), song_link("lYBUbBu4W08", None));
     }
 
     #[test]

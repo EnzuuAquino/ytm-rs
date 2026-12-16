@@ -8156,6 +8156,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "ytm-core"
+version = "0.4.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "crossbeam-channel",
+ "directories",
+ "fluent-templates",
+ "futures-util",
+ "keyring",
+ "libc",
+ "localzone",
+ "log",
+ "reqwest",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sys-locale",
+ "tokio",
+ "url",
+ "uuid 1.27.0",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "ytm-rs"
 version = "0.4.1"
 dependencies = [
@@ -8175,7 +8201,6 @@ dependencies = [
  "egui_system_font_provider",
  "env_logger",
  "flate2",
- "fluent-templates",
  "futures-util",
  "getrandom 0.3.4",
  "global-hotkey",
@@ -8186,7 +8211,6 @@ dependencies = [
  "keyring",
  "libc",
  "liblzma",
- "localzone",
  "lofty",
  "log",
  "md-5",
@@ -8209,7 +8233,6 @@ dependencies = [
  "rfd",
  "rodio",
  "roxmltree",
- "rquickjs",
  "rubato",
  "rusty-opus",
  "serde",
@@ -8235,6 +8258,7 @@ dependencies = [
  "winresource",
  "wry",
  "x11rb",
+ "ytm-core",
  "zip",
 ]
 
