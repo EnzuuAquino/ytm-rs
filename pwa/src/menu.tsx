@@ -1,5 +1,6 @@
 // The ⋮ menu of a song or an album: a sheet from the bottom, plus a short notice after an action.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { downloads, tally, useDownloads, type GroupInfo } from "./downloads";
 import { Icon, type IconName } from "./icons";
 import { usePlayer } from "./player";
 import { go } from "./router";
@@ -14,6 +15,8 @@ export interface MenuTarget {
   tracks: Track[];
   album?: Link | null;
   artists?: Link[];
+  /** An album or playlist: its download is kept as one. */
+  group?: GroupInfo;
 }
 
 const MenuCtx = createContext<(t: MenuTarget) => void>(() => {});
@@ -28,6 +31,7 @@ export function useToast() {
 
 export function MenuProvider({ children }: { children: ReactNode }) {
   const p = usePlayer();
+  const { songs } = useDownloads();
   const [target, setTarget] = useState<MenuTarget | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -84,6 +88,31 @@ export function MenuProvider({ children }: { children: ReactNode }) {
                 say(many ? `${t.tracks.length} canciones agregadas a la cola` : "Agregada a la cola");
                 close();
               })}
+              {(() => {
+                const ids = t.tracks.map((x) => x.id);
+                const n = tally(songs, ids);
+                const missing = n.total - n.done - n.coming;
+                return (
+                  <>
+                    {missing > 0 && action("download", many ? `Descargar (${missing} canciones)` : "Descargar", () => {
+                      void downloads.add(t.tracks, t.group);
+                      say(many ? `Descargando ${missing} canciones` : "Descargando");
+                      close();
+                    })}
+                    {n.coming > 0 && !many && action("close", "Cancelar descarga", () => {
+                      void downloads.remove(ids);
+                      say("Descarga cancelada");
+                      close();
+                    })}
+                    {(n.done > 0 || (many && n.coming > 0)) && action("trash", many ? "Quitar descargas" : "Quitar descarga", () => {
+                      if (t.group && downloads.snapshot().groups.has(t.group.id)) void downloads.removeGroup(t.group.id);
+                      else void downloads.remove(ids.filter((id) => songs.has(id)));
+                      say(many ? "Se quitaron las descargas" : "Se quitó la descarga");
+                      close();
+                    })}
+                  </>
+                );
+              })()}
               {t.album?.id && action("album", "Ir al álbum", () => {
                 setTarget(null);
                 go({ name: "album", id: t.album!.id! }, true);

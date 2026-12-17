@@ -51,6 +51,11 @@ function token(): string {
   return localStorage.getItem(KEY) ?? "";
 }
 
+/** The header every API request carries. */
+export function authHeader(): Record<string, string> {
+  return { Authorization: "Bearer " + token() };
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);

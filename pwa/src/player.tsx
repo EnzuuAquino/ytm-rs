@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
+import { downloads } from "./downloads";
 import * as Q from "./queue";
 import type { Track } from "./types";
 import { names, thumb } from "./util";
@@ -80,6 +81,18 @@ function artwork(t: Track): MediaImage[] {
   return out;
 }
 
+/** The next place to play: with no connection, the next downloaded song. */
+function playableAfter(q: Q.Queue): number {
+  let i = Q.after(q);
+  if (navigator.onLine) return i;
+  for (let n = 0; i >= 0 && n < q.items.length; n++) {
+    if (downloads.isDone(q.items[i].track.id)) return i;
+    if (i === q.index) return -1;
+    i = Q.after({ ...q, index: i });
+  }
+  return -1;
+}
+
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const audio = useRef<HTMLAudioElement>(null);
   // The queue (and where it was) from the last time the app was open.
@@ -122,18 +135,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     pending.current = null;
   };
 
-  /** (Re)loads the current song at `at` seconds, playing unless `paused`. */
+  /** Which load is the latest: a downloaded file is read before it plays. */
+  const loads = useRef(0);
+  /** The blob URL of the downloaded file playing, freed when another plays. */
+  const fileUrl = useRef<string | null>(null);
+
+  /** (Re)loads the current song at `at` seconds, playing unless `paused`: from the phone
+   * if it's downloaded, else from the server. */
   const load = useCallback((id: string, at: number, paused = false) => {
     const a = audio.current;
     if (!a) return;
     cancelRetry();
-    a.src = api.audioUrl(id, lowRef.current);
-    // Before the metadata arrives this sets where it starts.
-    if (at > 0) a.currentTime = at;
-    if (paused) return;
-    a.play().catch((e: Error) => {
-      // A newer song replaced this one before it started: not an error.
-      if (e.name !== "AbortError" && e.name !== "NotSupportedError") setError("No se pudo reproducir: " + e.message);
+    const n = ++loads.current;
+    const start = (src: string) => {
+      if (fileUrl.current && fileUrl.current !== src) URL.revokeObjectURL(fileUrl.current);
+      fileUrl.current = src.startsWith("blob:") ? src : null;
+      a.src = src;
+      // Before the metadata arrives this sets where it starts.
+      if (at > 0) a.currentTime = at;
+      if (paused) return;
+      a.play().catch((e: Error) => {
+        // A newer song replaced this one before it started: not an error.
+        if (e.name !== "AbortError" && e.name !== "NotSupportedError") setError("No se pudo reproducir: " + e.message);
+      });
+    };
+    if (!downloads.isDone(id)) return start(api.audioUrl(id, lowRef.current));
+    void downloads.blob(id).then((b) => {
+      if (n !== loads.current) {
+        return;
+      }
+      start(b ? URL.createObjectURL(b) : api.audioUrl(id, lowRef.current));
     });
   }, []);
 
@@ -254,7 +285,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const jump = goTo;
 
-  const next = useCallback(() => goTo(Q.after(qRef.current)), [goTo]);
+  const next = useCallback(() => goTo(playableAfter(qRef.current)), [goTo]);
 
   const prev = useCallback(() => {
     const a = audio.current;
@@ -383,7 +414,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // No try left waiting once the page goes away.
   useEffect(() => cancelRetry, []);
 
-  const hasNext = Q.after(q) >= 0;
+  const hasNext = playableAfter(q) >= 0;
   const value = useMemo<PlayerState>(
     () => ({
       queue: q.items, index: q.index, current, playing, loading, error,
@@ -418,7 +449,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           onEnded={() => {
             const cur = qRef.current;
             if (cur.repeat === "one") return again();
-            const i = Q.after(cur);
+            const i = playableAfter(cur);
             if (i >= 0) return goTo(i);
             // End of the queue: next time it starts this song from the beginning.
             setPlaying(false);

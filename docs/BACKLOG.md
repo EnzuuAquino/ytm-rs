@@ -36,3 +36,13 @@ Ideas pospuestas, por bloque.
 - Desplazar la lista sola al arrastrar cerca del borde (colas largas).
 - Deshacer después de sacar una canción o limpiar la cola.
 - Menú ⋮ también en las tarjetas de canciones y en el reproductor grande.
+
+## Del Bloque 7 (descargas)
+
+- Bajar en segundo plano con la app cerrada (Background Fetch de Chrome) o desde una app Android.
+- Calidad máxima (itag 774) cuando haya login con Premium.
+- Exportar lo descargado a la carpeta Música del teléfono, o bajar a la PC.
+- Que las playlists descargadas se actualicen solas cuando cambian.
+- Portada en la pantalla bloqueada sin conexión (hoy Chrome la pide a internet).
+- Descargar solo con wifi (opción), cuando el navegador permita distinguirlo.
+- Pasar las descargas ya hechas a otra calidad.

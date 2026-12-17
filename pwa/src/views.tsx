@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Artists, CardRow, Status, TrackList, useLoad } from "./components";
+import { DownloadButton } from "./dlui";
+import { useDownloads, useOnline } from "./downloads";
 import { Icon } from "./icons";
 import { MoreButton } from "./menu";
 import { usePlayer } from "./player";
-import { go } from "./router";
+import { go, href } from "./router";
+import type { Collection } from "./types";
 import { compact, thumb } from "./util";
 
 export function SearchView({ q }: { q: string }) {
@@ -14,6 +17,7 @@ export function SearchView({ q }: { q: string }) {
     setText(q);
   }, [q]);
   const { data, error, loading } = useLoad("search:" + q, (s) => (q ? api.search(q, s) : Promise.resolve(null)));
+  const online = useOnline();
 
   return (
     <div className="page">
@@ -36,8 +40,13 @@ export function SearchView({ q }: { q: string }) {
           autoFocus={!q}
         />
       </form>
-      {!q && <p className="msg">Buscá algo para empezar.</p>}
-      {q && <Status loading={loading} error={error} />}
+      {!online && (
+        <p className="msg">
+          Sin conexión. Podés escuchar lo que descargaste en <a className="link" href={href({ name: "downloads" })}>Descargas</a>.
+        </p>
+      )}
+      {!q && online && <p className="msg">Buscá algo para empezar.</p>}
+      {q && <Status loading={loading} error={online ? error : undefined} />}
       {data && (
         <>
           {data.songs.length > 0 && (
@@ -56,11 +65,25 @@ export function SearchView({ q }: { q: string }) {
 }
 
 export function CollectionView({ id, kind }: { id: string; kind: "album" | "playlist" }) {
-  const { data, error, loading } = useLoad(kind + ":" + id, (s) => (kind === "album" ? api.album(id, s) : api.playlist(id, s)));
+  const loaded = useLoad(kind + ":" + id, (s) => (kind === "album" ? api.album(id, s) : api.playlist(id, s)));
+  const { songs, groups } = useDownloads();
+  // With no connection, a downloaded album or playlist shows what the phone kept of it.
+  const kept = loaded.error ? groups.get(id) : undefined;
+  const data: Collection | undefined = loaded.data ?? (kept && {
+    id: kept.id, is_album: kept.kind === "album", title: kept.title, subtitle: kept.sub, artists: kept.artists, description: null,
+    thumbs: kept.thumbs, count: kept.ids.length,
+    tracks: kept.ids.flatMap((sid) => { const s = songs.get(sid); return s?.state === "done" ? [s.track] : []; }),
+  });
+  const error = kept ? undefined : loaded.error;
+  const loading = loaded.loading && !kept;
   const { playList, playShuffled } = usePlayer();
+  const group = data && {
+    id: data.id || id, kind, title: data.title, sub: data.artists.map((a) => a.name).join(", ") || data.subtitle, artists: data.artists, thumbs: data.thumbs,
+  };
   return (
     <div className="page">
       <Status loading={loading} error={error} />
+      {kept && <p className="msg">Sin conexión: se ven las canciones descargadas.</p>}
       {data && (
         <>
           <header className="hero">
@@ -76,10 +99,11 @@ export function CollectionView({ id, kind }: { id: string; kind: "album" | "play
                 <button className="play ghost" disabled={data.tracks.length < 2} onClick={() => playShuffled(data.tracks)}>
                   <Icon name="shuffle" size={18} /> Aleatorio
                 </button>
+                {!kept && group && <DownloadButton tracks={data.tracks} group={group} />}
                 {data.tracks.length > 0 && (
                   <MoreButton
                     label={data.is_album ? "Más opciones del álbum" : "Más opciones de la playlist"}
-                    target={{ title: data.title, sub: data.artists.map((a) => a.name).join(", ") || data.subtitle, thumbs: data.thumbs, tracks: data.tracks, artists: data.artists }}
+                    target={{ title: data.title, sub: group!.sub, thumbs: data.thumbs, tracks: data.tracks, artists: data.artists, group }}
                   />
                 )}
               </div>
