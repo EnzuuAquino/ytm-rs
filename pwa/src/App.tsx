@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { checkToken, cleanToken, clearToken, hint, initToken, setToken } from "./api";
+import { DownloadsNav, DownloadsView } from "./dlui";
 import { Icon } from "./icons";
 import { MenuProvider } from "./menu";
 import { NowPlaying } from "./nowplaying";
@@ -67,7 +68,7 @@ function Pages() {
   // Each page starts at the top.
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [route.name, route.name === "search" ? route.q : route.id]);
+  }, [route.name, route.name === "search" ? route.q : route.name === "downloads" ? "" : route.id]);
   switch (route.name) {
     case "album":
       return <CollectionView key={route.id} id={route.id} kind="album" />;
@@ -75,6 +76,8 @@ function Pages() {
       return <CollectionView key={route.id} id={route.id} kind="playlist" />;
     case "artist":
       return <ArtistView key={route.id} id={route.id} />;
+    case "downloads":
+      return <DownloadsView />;
     default:
       return <SearchView q={route.q} />;
   }
@@ -98,7 +101,10 @@ export default function App() {
         <nav className="top">
           <button className="icon" onClick={() => history.back()} aria-label="Atrás"><Icon name="back" size={28} /></button>
           <a className="brand" href="#/">YTML</a>
-          <DataSaver />
+          <span className="navright">
+            <DataSaver />
+            <DownloadsNav />
+          </span>
         </nav>
         <main>
           <Pages />

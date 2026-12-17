@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { MoreButton } from "./menu";
+import { DownloadMark } from "./dlui";
+import { downloads, useDownloads, useOnline } from "./downloads";
+import { MoreButton, useToast } from "./menu";
 import { usePlayer } from "./player";
 import { href, type Route } from "./router";
 import type { Card, Link, Track } from "./types";
@@ -30,10 +32,24 @@ export function songTarget(t: Track) {
 /** A list of songs; tapping one plays the list from there. */
 export function TrackList({ tracks, numbered = false, showAlbum = true }: { tracks: Track[]; numbered?: boolean; showAlbum?: boolean }) {
   const { current, playList } = usePlayer();
+  const online = useOnline();
+  useDownloads();
+  const say = useToast();
+  /** With no connection only downloaded songs play: the list without the rest. */
+  const play = (i: number) => {
+    if (online) return playList(tracks, i);
+    if (!downloads.isDone(tracks[i].id)) return say("Sin conexión: esta canción no está descargada");
+    const here = tracks.filter((t) => downloads.isDone(t.id));
+    playList(here, here.indexOf(tracks[i]));
+  };
   return (
     <ul className="tracks">
       {tracks.map((t, i) => (
-        <li key={t.id + i} className={current?.id === t.id ? "track now" : "track"} onClick={() => playList(tracks, i)}>
+        <li
+          key={t.id + i}
+          className={(current?.id === t.id ? "track now" : "track") + (!online && !downloads.isDone(t.id) ? " off" : "")}
+          onClick={() => play(i)}
+        >
           {numbered ? (
             <span className="nr">{t.track_nr ?? i + 1}</span>
           ) : (
@@ -49,6 +65,7 @@ export function TrackList({ tracks, numbered = false, showAlbum = true }: { trac
               {showAlbum && t.album && <> · {t.album.name}</>}
             </div>
           </div>
+          <DownloadMark id={t.id} />
           <span className="len">{duration(t.duration)}</span>
           <MoreButton target={songTarget(t)} />
         </li>

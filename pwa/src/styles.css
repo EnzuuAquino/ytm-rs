@@ -126,3 +126,22 @@ main { padding-bottom: calc(var(--bar) + 16px + env(safe-area-inset-bottom)); }
 
 .tokenpage { padding-top: 15vh; text-align: center; }
 .tokenpage form { display: flex; flex-direction: column; gap: 12px; align-items: center; margin-top: 16px; }
+
+/* Downloads (Block 7) */
+.navright { display: flex; align-items: center; gap: 2px; }
+.navdl { position: relative; color: var(--dim); }
+.navdl .count { position: absolute; top: 4px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 11px; line-height: 16px; text-align: center; }
+.offline { display: inline-flex; color: var(--err); padding: 0 6px; }
+.dl { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; font-size: 11px; color: var(--dim); }
+.dl.done { color: var(--accent); }
+.dl.err { color: var(--err); font-weight: 700; font-size: 14px; }
+.track.off { opacity: .38; }
+.bar { height: 3px; margin-top: 5px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); transition: width .3s; }
+.errtext { color: var(--err); }
+.chip.danger { border-color: var(--err); color: var(--err); }
+.center { text-align: center; margin: 28px 0; }
+.link { color: var(--accent); text-decoration: underline; }
+.play.ghost.on { border-color: var(--accent); color: var(--accent); }
+.downloads h1 { margin-top: 10px; }
+.downloads .actions { margin: 8px 0; }

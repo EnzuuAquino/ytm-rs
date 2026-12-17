@@ -33,22 +33,30 @@ pub struct Stream {
     pub source: &'static str,
 }
 
-/// Which stream of a song to play: the best, or the smallest (for mobile data).
+/// Which stream of a song: the best (Opus, about 130-160 kbps), AAC at 128 kbps (the
+/// phone's "Normal" downloads), or the smallest (for mobile data).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Quality {
     High,
+    Normal,
     Low,
 }
 
 impl Quality {
-    /// `?quality=low` is the small stream; anything else (or nothing), the best.
+    /// `?quality=low` is the small stream, `?quality=normal` AAC; anything else (or
+    /// nothing), the best.
     pub fn from_query(q: Option<&str>) -> Self {
-        if q == Some("low") { Self::Low } else { Self::High }
+        match q {
+            Some("low") => Self::Low,
+            Some("normal") => Self::Normal,
+            _ => Self::High,
+        }
     }
 
     fn want(self) -> Want {
         match self {
             Self::High => Want::Play,
+            Self::Normal => Want::Aac,
             Self::Low => Want::Small,
         }
     }

@@ -9,6 +9,7 @@ mod auth;
 mod dto;
 mod pwa;
 mod range;
+mod thumb;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -42,15 +43,15 @@ struct App {
 type Shared = Arc<App>;
 
 /// An error answered as `{"error": "..."}`.
-struct Error(StatusCode, String);
+pub(crate) struct Error(StatusCode, String);
 
 impl Error {
-    fn bad(msg: impl Into<String>) -> Self {
+    pub(crate) fn bad(msg: impl Into<String>) -> Self {
         Self(StatusCode::BAD_REQUEST, msg.into())
     }
 
     /// YouTube Music failed to answer.
-    fn upstream(e: anyhow::Error) -> Self {
+    pub(crate) fn upstream(e: anyhow::Error) -> Self {
         Self(StatusCode::BAD_GATEWAY, format!("{e:#}"))
     }
 }
@@ -190,7 +191,7 @@ async fn playlist(State(app): State<Shared>, Path(id): Path<String>) -> Result<i
 
 #[derive(Deserialize)]
 struct AudioQuery {
-    /// `low`: the small stream, for mobile data.
+    /// `low`: the small stream, for mobile data; `normal`: AAC at 128 kbps; else the best.
     quality: Option<String>,
 }
 
@@ -248,6 +249,7 @@ fn router(app: Shared) -> Router {
         .route("/playlist/{id}", get(playlist))
         .route("/resolve/{id}", get(resolve))
         .route("/audio/{id}", get(audio))
+        .route("/thumb", get(thumb::get))
         .fallback(|| async { Error(StatusCode::NOT_FOUND, "no such endpoint".into()) })
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()
@@ -310,6 +312,7 @@ mod tests {
         use audio::Quality;
         assert_eq!(Quality::from_query(Some("low")), Quality::Low);
         assert_eq!(Quality::from_query(Some("high")), Quality::High);
+        assert_eq!(Quality::from_query(Some("normal")), Quality::Normal);
         assert_eq!(Quality::from_query(Some("LOW")), Quality::High);
         assert_eq!(Quality::from_query(None), Quality::High);
     }

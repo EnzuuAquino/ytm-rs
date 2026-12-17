@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Artists } from "./components";
 import { usePlayer, useTime } from "./player";
 import { href } from "./router";
+import { DownloadMark } from "./dlui";
+import { downloads, useDownloads, useOnline } from "./downloads";
 import { Icon } from "./icons";
 import { duration, thumb } from "./util";
 
@@ -40,6 +42,8 @@ function Progress() {
 /** The queue in the big player: tap to jump, drag the handle to reorder, ✕ to take out. */
 function QueueList() {
   const p = usePlayer();
+  const online = useOnline();
+  useDownloads();
   const [drag, setDrag] = useState<{ from: number; dy: number; h: number } | null>(null);
   const start = useRef(0);
   const n = p.queue.length;
@@ -81,7 +85,7 @@ function QueueList() {
           return (
             <li
               key={it.key}
-              className={(now ? "track now" : "track") + (drag?.from === i ? " dragging" : "")}
+              className={(now ? "track now" : "track") + (drag?.from === i ? " dragging" : "") + (!online && !downloads.isDone(q.id) ? " off" : "")}
               style={{ transform: shift(i) }}
               onClick={() => !drag && p.jump(i)}
             >
@@ -90,6 +94,7 @@ function QueueList() {
                 <div className="title">{q.title}</div>
                 <div className="sub">{q.artists.map((a) => a.name).join(", ")}</div>
               </div>
+              <DownloadMark id={q.id} />
               {now ? (
                 <span className="len">{duration(q.duration)}</span>
               ) : (
