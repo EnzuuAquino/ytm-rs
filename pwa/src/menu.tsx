@@ -1,0 +1,113 @@
+// The ⋮ menu of a song or an album: a sheet from the bottom, plus a short notice after an action.
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./icons";
+import { usePlayer } from "./player";
+import { go } from "./router";
+import type { Link, Thumb, Track } from "./types";
+import { thumb } from "./util";
+
+export interface MenuTarget {
+  title: string;
+  sub: string;
+  thumbs: Thumb[];
+  /** What "next" and "add to queue" add: one song or a whole album. */
+  tracks: Track[];
+  album?: Link | null;
+  artists?: Link[];
+}
+
+const MenuCtx = createContext<(t: MenuTarget) => void>(() => {});
+const ToastCtx = createContext<(text: string) => void>(() => {});
+
+export function useMenu() {
+  return useContext(MenuCtx);
+}
+export function useToast() {
+  return useContext(ToastCtx);
+}
+
+export function MenuProvider({ children }: { children: ReactNode }) {
+  const p = usePlayer();
+  const [target, setTarget] = useState<MenuTarget | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const say = useCallback((text: string) => {
+    if (timer.current) clearTimeout(timer.current);
+    setToast(text);
+    timer.current = setTimeout(() => setToast(null), 2500);
+  }, []);
+
+  // The phone's back button closes the menu instead of leaving the page.
+  useEffect(() => {
+    if (!target) return;
+    history.pushState({ menu: true }, "");
+    const onPop = () => setTarget(null);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [target]);
+  const close = () => {
+    if (history.state?.menu) history.back();
+    else setTarget(null);
+  };
+
+  const t = target;
+  const many = (t?.tracks.length ?? 0) > 1;
+  const action = (icon: IconName, label: string, run: () => void) => (
+    <button className="sheetitem" onClick={run}>
+      <Icon name={icon} /> {label}
+    </button>
+  );
+  const artists = (t?.artists ?? []).filter((a) => a.id?.startsWith("UC"));
+
+  return (
+    <MenuCtx.Provider value={setTarget}>
+      <ToastCtx.Provider value={say}>
+        {children}
+        {t && (
+          <div className="sheetback" onClick={close}>
+            <div className="sheet" role="dialog" aria-label={t.title} onClick={(e) => e.stopPropagation()}>
+              <div className="sheethead">
+                <img src={thumb(t.thumbs, 96)} alt="" />
+                <div className="meta">
+                  <div className="title">{t.title}</div>
+                  <div className="sub">{t.sub}</div>
+                </div>
+              </div>
+              {action("playNext", "Reproducir a continuación", () => {
+                p.playNext(t.tracks);
+                say(many ? `${t.tracks.length} canciones van a continuación` : "Va a continuación");
+                close();
+              })}
+              {action("addQueue", "Agregar a la cola", () => {
+                p.addToQueue(t.tracks);
+                say(many ? `${t.tracks.length} canciones agregadas a la cola` : "Agregada a la cola");
+                close();
+              })}
+              {t.album?.id && action("album", "Ir al álbum", () => {
+                setTarget(null);
+                go({ name: "album", id: t.album!.id! }, true);
+              })}
+              {artists.slice(0, 2).map((a) => (
+                <button key={a.id} className="sheetitem" onClick={() => { setTarget(null); go({ name: "artist", id: a.id! }, true); }}>
+                  <Icon name="person" /> Ir a {a.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {toast && <div className="toast" role="status">{toast}</div>}
+      </ToastCtx.Provider>
+    </MenuCtx.Provider>
+  );
+}
+
+/** The ⋮ button that opens the menu (without playing the row it sits in). */
+export function MoreButton({ target, label = "Más opciones" }: { target: MenuTarget; label?: string }) {
+  const open = useMenu();
+  return (
+    <button className="icon more" aria-label={label} onClick={(e) => { e.stopPropagation(); open(target); }}>
+      <Icon name="more" size={22} />
+    </button>
+  );
+}

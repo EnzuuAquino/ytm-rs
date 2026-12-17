@@ -16,7 +16,7 @@ Ideas pospuestas, por bloque.
 
 ## Del Bloque 4 (PWA)
 
-- Guardar la cola y la posición al cerrar (Bloque 6), shuffle, repeat, radio al terminar la lista.
+- Radio al terminar la lista (`ytm_core::ytm::radio` ya existe; falta un endpoint).
 - Paginación en la interfaz (más resultados, más lanzamientos).
 - Playlists propias y biblioteca (necesitan login).
 - Pantalla de inicio con recomendaciones (home de YouTube Music).
@@ -28,3 +28,11 @@ Ideas pospuestas, por bloque.
 - Mostrar en la app cuántos MB se gastaron.
 - Que el servidor siga el audio dentro del mismo pedido si googlevideo corta un tramo (hoy reintenta la app).
 - Servidor en la nube o en una máquina siempre prendida, para no depender de la PC.
+
+## Del Bloque 6 (cola)
+
+- Sincronizar la cola y la posición entre dispositivos (guardarlas en el servidor).
+- Radio al terminar la cola.
+- Desplazar la lista sola al arrastrar cerca del borde (colas largas).
+- Deshacer después de sacar una canción o limpiar la cola.
+- Menú ⋮ también en las tarjetas de canciones y en el reproductor grande.

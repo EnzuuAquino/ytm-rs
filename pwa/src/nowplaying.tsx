@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Artists } from "./components";
 import { usePlayer, useTime } from "./player";
 import { href } from "./router";
@@ -37,6 +37,85 @@ function Progress() {
   return <div className="progress" style={{ width: len ? `${(time / len) * 100}%` : "0" }} />;
 }
 
+/** The queue in the big player: tap to jump, drag the handle to reorder, ✕ to take out. */
+function QueueList() {
+  const p = usePlayer();
+  const [drag, setDrag] = useState<{ from: number; dy: number; h: number } | null>(null);
+  const start = useRef(0);
+  const n = p.queue.length;
+  const target = drag ? Math.min(n - 1, Math.max(0, drag.from + Math.round(drag.dy / drag.h))) : -1;
+
+  const down = (i: number) => (e: PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    start.current = e.clientY;
+    const row = e.currentTarget.closest("li");
+    setDrag({ from: i, dy: 0, h: row?.getBoundingClientRect().height || 62 });
+  };
+  const moveTo = (e: PointerEvent<HTMLButtonElement>) => {
+    if (drag) setDrag({ ...drag, dy: e.clientY - start.current });
+  };
+  const up = () => {
+    if (drag && target !== drag.from) p.move(drag.from, target);
+    setDrag(null);
+  };
+
+  const shift = (i: number) => {
+    if (!drag) return undefined;
+    if (i === drag.from) return `translateY(${drag.dy}px)`;
+    if (drag.from < i && i <= target) return `translateY(${-drag.h}px)`;
+    if (target <= i && i < drag.from) return `translateY(${drag.h}px)`;
+    return undefined;
+  };
+
+  return (
+    <section className="queue">
+      <div className="queuehead">
+        <h2>A continuación</h2>
+        {n > 1 && <button className="chip" onClick={p.clearQueue}>Limpiar</button>}
+      </div>
+      <ul className={drag ? "tracks sorting" : "tracks"}>
+        {p.queue.map((it, i) => {
+          const q = it.track;
+          const now = i === p.index;
+          return (
+            <li
+              key={it.key}
+              className={(now ? "track now" : "track") + (drag?.from === i ? " dragging" : "")}
+              style={{ transform: shift(i) }}
+              onClick={() => !drag && p.jump(i)}
+            >
+              <img src={thumb(q.thumbs, 96)} alt="" loading="lazy" />
+              <div className="meta">
+                <div className="title">{q.title}</div>
+                <div className="sub">{q.artists.map((a) => a.name).join(", ")}</div>
+              </div>
+              {now ? (
+                <span className="len">{duration(q.duration)}</span>
+              ) : (
+                <button className="icon" aria-label={"Quitar " + q.title} onClick={(e) => { e.stopPropagation(); p.remove(i); }}>
+                  <Icon name="close" size={20} />
+                </button>
+              )}
+              <button
+                className="icon handle"
+                aria-label={"Mover " + q.title}
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={down(i)}
+                onPointerMove={moveTo}
+                onPointerUp={up}
+                onPointerCancel={() => setDrag(null)}
+              >
+                <Icon name="drag" size={22} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function NowPlaying() {
   const p = usePlayer();
   const [open, setOpen] = useState(false);
@@ -70,7 +149,7 @@ export function NowPlaying() {
         <button className={p.loading ? "icon busy" : "icon"} onClick={(e) => { e.stopPropagation(); p.toggle(); }} aria-label={p.playing ? "Pausa" : "Reproducir"}>
           {playIcon(26)}
         </button>
-        <button className="icon" onClick={(e) => { e.stopPropagation(); p.next(); }} disabled={p.index + 1 >= p.queue.length} aria-label="Siguiente">
+        <button className="icon" onClick={(e) => { e.stopPropagation(); p.next(); }} disabled={!p.hasNext} aria-label="Siguiente">
           <Icon name="next" />
         </button>
       </div>
@@ -95,29 +174,28 @@ export function NowPlaying() {
       </div>
       <Seek />
       <div className="controls">
+        <button
+          className={p.shuffle ? "icon mode on" : "icon mode"}
+          onClick={() => p.setShuffle(!p.shuffle)}
+          aria-pressed={p.shuffle}
+          aria-label={p.shuffle ? "Aleatorio activado" : "Aleatorio"}
+        >
+          <Icon name="shuffle" />
+        </button>
         <button className="icon big" onClick={p.prev} aria-label="Anterior"><Icon name="prev" size={34} /></button>
         <button className={p.loading ? "icon huge busy" : "icon huge"} onClick={p.toggle} aria-label={p.playing ? "Pausa" : "Reproducir"}>
           {playIcon(38)}
         </button>
-        <button className="icon big" onClick={p.next} disabled={p.index + 1 >= p.queue.length} aria-label="Siguiente"><Icon name="next" size={34} /></button>
+        <button className="icon big" onClick={p.next} disabled={!p.hasNext} aria-label="Siguiente"><Icon name="next" size={34} /></button>
+        <button
+          className={p.repeat !== "off" ? "icon mode on" : "icon mode"}
+          onClick={p.cycleRepeat}
+          aria-label={{ off: "Repetir: no", all: "Repetir: toda la cola", one: "Repetir: esta canción" }[p.repeat]}
+        >
+          <Icon name={p.repeat === "one" ? "repeatOne" : "repeat"} />
+        </button>
       </div>
-      {p.queue.length > 1 && (
-        <section className="queue">
-          <h2>A continuación</h2>
-          <ul className="tracks">
-            {p.queue.map((q, i) => (
-              <li key={q.id + i} className={i === p.index ? "track now" : "track"} onClick={() => p.jump(i)}>
-                <img src={thumb(q.thumbs, 96)} alt="" loading="lazy" />
-                <div className="meta">
-                  <div className="title">{q.title}</div>
-                  <div className="sub">{q.artists.map((a) => a.name).join(", ")}</div>
-                </div>
-                <span className="len">{duration(q.duration)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {p.queue.length > 1 && <QueueList />}
     </div>
   );
 }

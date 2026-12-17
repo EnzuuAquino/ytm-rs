@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { MoreButton } from "./menu";
 import { usePlayer } from "./player";
 import { href, type Route } from "./router";
 import type { Card, Link, Track } from "./types";
@@ -19,6 +20,11 @@ export function Artists({ links }: { links: Link[] }) {
       ))}
     </>
   );
+}
+
+/** What the ⋮ menu of one song shows and adds. */
+export function songTarget(t: Track) {
+  return { title: t.title, sub: t.artists.map((a) => a.name).join(", "), thumbs: t.thumbs, tracks: [t], album: t.album, artists: t.artists };
 }
 
 /** A list of songs; tapping one plays the list from there. */
@@ -44,6 +50,7 @@ export function TrackList({ tracks, numbered = false, showAlbum = true }: { trac
             </div>
           </div>
           <span className="len">{duration(t.duration)}</span>
+          <MoreButton target={songTarget(t)} />
         </li>
       ))}
     </ul>
