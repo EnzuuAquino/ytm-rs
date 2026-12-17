@@ -24,6 +24,9 @@ pub enum Want {
     Aac,
     /// A download saved as .opus: Opus first, AAC where the song has none.
     Opus,
+    /// To play on mobile data: the smallest stream that still sounds fine, Opus at about
+    /// 70 or 50 kbps (250, 249), else HE-AAC (139); the usual ones where a song has neither.
+    Small,
 }
 
 pub struct Stream {
@@ -113,10 +116,17 @@ pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, v
     pick_audio(&resp, video_id, Want::Aac, "iOS Producer")
 }
 
+/// The Opus-in-WebM audio itags (the rest are AAC in MP4).
+const OPUS_ITAGS: [u64; 3] = [249, 250, 251];
+
 fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> anyhow::Result<Stream> {
     // Opus in WebM (251) when it's wanted; AAC-LC in MP4 (140), HE-AAC (139) as fallbacks.
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let itags: &[u64] = if want == Want::Aac { &[140, 139] } else { &[251, 140, 139] };
+    let itags: &[u64] = match want {
+        Want::Aac => &[140, 139],
+        Want::Small => &[250, 249, 139, 251, 140],
+        Want::Play | Want::Opus => &[251, 140, 139],
+    };
     itags
         .iter()
         .find_map(|itag| {
@@ -127,7 +137,7 @@ fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> a
                 size: f["contentLength"].as_str()?.parse().ok()?,
                 duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
                 loudness_db: loudness(resp, f),
-                opus: *itag == 251,
+                opus: OPUS_ITAGS.contains(itag),
             })
         })
         .ok_or_else(|| anyhow::anyhow!("no audio stream in {client_label} player response"))
@@ -402,5 +412,26 @@ mod tests {
         assert_eq!((opus.url.as_str(), opus.size, opus.opus), ("https://a/251", 2_200_000, true));
         let aac = pick_audio(&resp, "seTbuUPzwFw", Want::Aac, "iOS Producer").unwrap();
         assert_eq!((aac.url.as_str(), aac.size, aac.opus), ("https://a/139", 1_126_625, false));
+        // On mobile data: HE-AAC (139) beats the ~130 kbps Opus when there's no small Opus.
+        let small = pick_audio(&resp, "seTbuUPzwFw", Want::Small, "visionOS").unwrap();
+        assert_eq!((small.url.as_str(), small.opus), ("https://a/139", false));
+    }
+
+    #[test]
+    fn small_prefers_low_opus() {
+        let resp = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    {"itag": 251, "url": "https://a/251", "contentLength": "2200000"},
+                    {"itag": 249, "url": "https://a/249", "contentLength": "800000"},
+                    {"itag": 250, "url": "https://a/250", "contentLength": "1100000"},
+                    {"itag": 139, "url": "https://a/139", "contentLength": "1126625"}
+                ]
+            }
+        });
+        let small = pick_audio(&resp, "seTbuUPzwFw", Want::Small, "visionOS").unwrap();
+        assert_eq!((small.url.as_str(), small.size, small.opus), ("https://a/250", 1_100_000, true));
+        let only_251 = json!({"streamingData": {"adaptiveFormats": [{"itag": 251, "url": "https://a/251", "contentLength": "2200000"}]}});
+        assert_eq!(pick_audio(&only_251, "x", Want::Small, "visionOS").unwrap().url, "https://a/251");
     }
 }

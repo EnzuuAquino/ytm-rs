@@ -500,6 +500,7 @@ fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
         Want::Play => &[774, 141, 251, 140, 139],
         Want::Aac => &[141, 140, 139],
         Want::Opus => &[774, 251, 141, 140, 139],
+        Want::Small => &[250, 249, 139, 251, 140],
     };
     itags.iter().find_map(|itag| crate::innertube::audio_format(formats, *itag))
 }

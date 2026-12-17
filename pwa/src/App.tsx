@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { checkToken, cleanToken, clearToken, hint, initToken, setToken } from "./api";
 import { Icon } from "./icons";
 import { NowPlaying } from "./nowplaying";
-import { PlayerProvider } from "./player";
+import { PlayerProvider, usePlayer } from "./player";
 import { useRoute } from "./router";
 import { ArtistView, CollectionView, SearchView } from "./views";
 
@@ -46,6 +46,21 @@ function TokenScreen({ onSave, rejected }: { onSave: (t: string) => void; reject
   );
 }
 
+/** The data saver switch: about half the data per song, for mobile data. */
+function DataSaver() {
+  const { lowData, setLowData } = usePlayer();
+  return (
+    <button
+      className={lowData ? "chip on" : "chip"}
+      onClick={() => setLowData(!lowData)}
+      aria-pressed={lowData}
+      title={lowData ? "Ahorro de datos: calidad baja (≈0,5 MB por minuto)" : "Calidad alta (≈1 MB por minuto). Tocá para ahorrar datos"}
+    >
+      {lowData ? "Ahorro" : "Alta"}
+    </button>
+  );
+}
+
 function Pages() {
   const route = useRoute();
   // Each page starts at the top.
@@ -81,7 +96,7 @@ export default function App() {
       <nav className="top">
         <button className="icon" onClick={() => history.back()} aria-label="Atrás"><Icon name="back" size={28} /></button>
         <a className="brand" href="#/">YTML</a>
-        <span className="icon" />
+        <DataSaver />
       </nav>
       <main>
         <Pages />

@@ -80,6 +80,9 @@ export const api = {
   album: (id: string, signal?: AbortSignal) => get<Collection>("/api/album/" + enc(id), signal),
   playlist: (id: string, signal?: AbortSignal) => get<Collection>("/api/playlist/" + enc(id), signal),
   artist: (id: string, signal?: AbortSignal) => get<Artist>("/api/artist/" + enc(id), signal),
-  /** For `<audio src>`: a media element can't send headers, so the token goes in the URL. */
-  audioUrl: (videoId: string) => "/api/audio/" + enc(videoId) + "?token=" + enc(token()),
+  /**
+   * For `<audio src>`: a media element can't send headers, so the token goes in the URL.
+   * `low`: the small stream, for mobile data.
+   */
+  audioUrl: (videoId: string, low = false) => "/api/audio/" + enc(videoId) + "?token=" + enc(token()) + (low ? "&quality=low" : ""),
 };
