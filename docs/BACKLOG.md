@@ -12,13 +12,19 @@ Ideas pospuestas, por bloque.
 - Caché de miniaturas y de páginas (álbumes, artistas) en disco.
 - Iniciar sesión (cuenta propia) para canciones que la exigen, con la bóveda de `ytm-core`.
 - Letras, radio/mix, cola y "siguiente" en el servidor.
-- Servicio de Windows o arranque automático.
+- Arrancar el servidor con la PC aunque nadie inicie sesión (servicio de Windows); hoy arranca al iniciar sesión (Bloque 5).
 
 ## Del Bloque 4 (PWA)
 
 - Guardar la cola y la posición al cerrar (Bloque 6), shuffle, repeat, radio al terminar la lista.
-- Reintentar la canción si se corta la red, en vez de quedar en error.
 - Paginación en la interfaz (más resultados, más lanzamientos).
 - Playlists propias y biblioteca (necesitan login).
 - Pantalla de inicio con recomendaciones (home de YouTube Music).
 - Probar en iPhone y elegir AAC ahí.
+
+## Del Bloque 5 (fuera de casa)
+
+- Ahorro de datos automático: calidad baja con datos y alta con wifi (Network Information API de Chrome; con la VPN de Tailscale puede no distinguirse).
+- Mostrar en la app cuántos MB se gastaron.
+- Que el servidor siga el audio dentro del mismo pedido si googlevideo corta un tramo (hoy reintenta la app).
+- Servidor en la nube o en una máquina siempre prendida, para no depender de la PC.

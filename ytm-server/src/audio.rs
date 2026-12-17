@@ -33,6 +33,29 @@ pub struct Stream {
     pub source: &'static str,
 }
 
+/// Which stream of a song to play: the best, or the smallest (for mobile data).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Quality {
+    High,
+    Low,
+}
+
+impl Quality {
+    /// `?quality=low` is the small stream; anything else (or nothing), the best.
+    pub fn from_query(q: Option<&str>) -> Self {
+        if q == Some("low") { Self::Low } else { Self::High }
+    }
+
+    fn want(self) -> Want {
+        match self {
+            Self::High => Want::Play,
+            Self::Low => Want::Small,
+        }
+    }
+}
+
+type Key = (String, Quality);
+
 impl Stream {
     fn from(s: innertube::Stream, ua: &'static str, source: &'static str) -> Self {
         Self {
@@ -72,9 +95,9 @@ impl std::error::Error for Stalled {}
 
 pub struct Streams {
     api: Arc<Api>,
-    kept: Mutex<HashMap<String, (Arc<Stream>, Instant)>>,
+    kept: Mutex<HashMap<Key, (Arc<Stream>, Instant)>>,
     /// One resolve per song at a time: the page asks for its info and its audio at once.
-    resolving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    resolving: Mutex<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Streams {
@@ -82,23 +105,24 @@ impl Streams {
         Self { api, kept: Default::default(), resolving: Default::default() }
     }
 
-    fn cached(&self, id: &str) -> Option<Arc<Stream>> {
+    fn cached(&self, key: &Key) -> Option<Arc<Stream>> {
         let kept = self.kept.lock().unwrap();
-        kept.get(id).filter(|(_, at)| at.elapsed() < TTL).map(|(s, _)| s.clone())
+        kept.get(key).filter(|(_, at)| at.elapsed() < TTL).map(|(s, _)| s.clone())
     }
 
     /// The song's stream: kept, or resolved now.
-    pub async fn get(&self, id: &str) -> anyhow::Result<Arc<Stream>> {
-        if let Some(s) = self.cached(id) {
+    pub async fn get(&self, id: &str, q: Quality) -> anyhow::Result<Arc<Stream>> {
+        let key = (id.to_owned(), q);
+        if let Some(s) = self.cached(&key) {
             return Ok(s);
         }
-        let lock = self.resolving.lock().unwrap().entry(id.to_owned()).or_default().clone();
+        let lock = self.resolving.lock().unwrap().entry(key.clone()).or_default().clone();
         let _held = lock.lock().await;
-        if let Some(s) = self.cached(id) {
+        if let Some(s) = self.cached(&key) {
             return Ok(s);
         }
-        let got = self.resolve(id).await;
-        self.resolving.lock().unwrap().remove(id);
+        let got = self.resolve(id, q.want()).await;
+        self.resolving.lock().unwrap().remove(&key);
         let s = Arc::new(got?);
         let mut kept = self.kept.lock().unwrap();
         kept.retain(|_, (_, at)| at.elapsed() < TTL);
@@ -107,30 +131,32 @@ impl Streams {
         {
             kept.remove(&oldest);
         }
-        kept.insert(id.to_owned(), (s.clone(), Instant::now()));
+        kept.insert(key, (s.clone(), Instant::now()));
         Ok(s)
     }
 
     /// Drops `stale` (googlevideo refused it), unless it was replaced already.
-    fn forget(&self, id: &str, stale: &Arc<Stream>) {
+    fn forget(&self, id: &str, q: Quality, stale: &Arc<Stream>) {
+        let key = (id.to_owned(), q);
         let mut kept = self.kept.lock().unwrap();
-        if kept.get(id).is_some_and(|(s, _)| Arc::ptr_eq(s, stale)) {
-            kept.remove(id);
+        if kept.get(&key).is_some_and(|(s, _)| Arc::ptr_eq(s, stale)) {
+            kept.remove(&key);
         }
     }
 
     /// visionOS (Opus or AAC); again with a fresh visitor ID, which is the usual cure; then
     /// iOS Producer (AAC), which plays Made for Kids songs.
-    async fn resolve(&self, id: &str) -> anyhow::Result<Stream> {
+    /// The iOS Producer fallback is AAC whatever `want` is.
+    async fn resolve(&self, id: &str, want: Want) -> anyhow::Result<Stream> {
         let http = ytm_core::proxy::http();
         let vd = self.api.visitor_data(false).await?;
-        let first = match innertube::audio_stream(&http, id, &vd, Want::Play).await {
+        let first = match innertube::audio_stream(&http, id, &vd, want).await {
             Ok(s) => return Ok(Stream::from(s, innertube::UA, "visionOS")),
             Err(e) => e,
         };
         log::info!("{id}: visionOS player: {first:#}; retrying with new visitor data");
         let vd = self.api.visitor_data(true).await?;
-        let second = match innertube::audio_stream(&http, id, &vd, Want::Play).await {
+        let second = match innertube::audio_stream(&http, id, &vd, want).await {
             Ok(s) => return Ok(Stream::from(s, innertube::UA, "visionOS")),
             Err(e) => e,
         };
@@ -146,13 +172,13 @@ impl Streams {
 
     /// The answer to bytes `a..=b` of the song, its status checked. A refused URL is
     /// resolved again, once; the file must keep its size (`size`).
-    async fn open(&self, id: &str, a: u64, b: u64, size: u64) -> anyhow::Result<reqwest::Response> {
-        let s = self.get(id).await?;
+    async fn open(&self, id: &str, q: Quality, a: u64, b: u64, size: u64) -> anyhow::Result<reqwest::Response> {
+        let s = self.get(id, q).await?;
         match fetch(&s, a, b).await {
             Err(e) if e.is::<Expired>() => {
                 log::info!("{id}: stream URL refused; resolving it again");
-                self.forget(id, &s);
-                let s = self.get(id).await?;
+                self.forget(id, q, &s);
+                let s = self.get(id, q).await?;
                 anyhow::ensure!(s.size == size, "the song's file changed size ({size} → {} bytes)", s.size);
                 fetch(&s, a, b).await
             }
@@ -163,11 +189,11 @@ impl Streams {
     /// Bytes `start..=end` of the song, fetched `CHUNK` at a time as they're read. The first
     /// request is made (and checked) before this returns, so a failure can still be
     /// answered with an error status.
-    pub async fn body(self: &Arc<Self>, id: &str, start: u64, end: u64, size: u64) -> anyhow::Result<impl futures_util::Stream<Item = anyhow::Result<Bytes>> + Send + 'static> {
+    pub async fn body(self: &Arc<Self>, id: &str, q: Quality, start: u64, end: u64, size: u64) -> anyhow::Result<impl futures_util::Stream<Item = anyhow::Result<Bytes>> + Send + 'static> {
         let mut rest: VecDeque<_> = crate::range::chunks(start, end, CHUNK).into();
         let (a, b) = rest.pop_front().expect("a range holds a byte");
-        let first = self.open(id, a, b, size).await?;
-        let state = Body { streams: self.clone(), id: id.to_owned(), size, rest, cur: Some((first, b - a + 1)) };
+        let first = self.open(id, q, a, b, size).await?;
+        let state = Body { streams: self.clone(), id: id.to_owned(), q, size, rest, cur: Some((first, b - a + 1)) };
         Ok(futures_util::stream::unfold(state, Body::next))
     }
 }
@@ -175,6 +201,7 @@ impl Streams {
 struct Body {
     streams: Arc<Streams>,
     id: String,
+    q: Quality,
     size: u64,
     rest: VecDeque<(u64, u64)>,
     /// The request being read, and how many bytes it has still to send.
@@ -212,7 +239,7 @@ impl Body {
                 }
             }
             let (a, b) = self.rest.pop_front()?;
-            match self.streams.open(&self.id, a, b, self.size).await {
+            match self.streams.open(&self.id, self.q, a, b, self.size).await {
                 Ok(r) => self.cur = Some((r, b - a + 1)),
                 Err(e) => return self.fail(e),
             }

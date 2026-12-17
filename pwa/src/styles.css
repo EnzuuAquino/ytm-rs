@@ -22,6 +22,8 @@ nav.top {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
   height: 48px; padding: 0 8px; padding-top: env(safe-area-inset-top); background: rgba(15,15,15,.92); backdrop-filter: blur(8px);
 }
+.chip { min-width: 44px; height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+.chip.on { border-color: var(--accent); color: var(--text); background: rgba(124,77,255,.25); }
 .brand { font-weight: 700; letter-spacing: .5px; color: var(--accent); }
 main { padding-bottom: calc(var(--bar) + 16px + env(safe-area-inset-bottom)); }
 .page { max-width: 760px; margin: 0 auto; padding: 4px 14px; }

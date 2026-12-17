@@ -188,16 +188,29 @@ async fn playlist(State(app): State<Shared>, Path(id): Path<String>) -> Result<i
     Ok((no_store(), Json(dto::CollectionDto::from(p))))
 }
 
-async fn resolve(State(app): State<Shared>, Path(id): Path<String>) -> Result<impl IntoResponse, Error> {
+#[derive(Deserialize)]
+struct AudioQuery {
+    /// `low`: the small stream, for mobile data.
+    quality: Option<String>,
+}
+
+impl AudioQuery {
+    fn quality(&self) -> audio::Quality {
+        audio::Quality::from_query(self.quality.as_deref())
+    }
+}
+
+async fn resolve(State(app): State<Shared>, Path(id): Path<String>, Query(aq): Query<AudioQuery>) -> Result<impl IntoResponse, Error> {
     check_video_id(&id)?;
-    let s = app.streams.get(&id).await.map_err(Error::upstream)?;
-    let r = dto::Resolved { mime: s.mime, size: s.size, duration_ms: s.duration_ms, loudness_db: s.loudness_db, source: s.source };
+    let s = app.streams.get(&id, aq.quality()).await.map_err(Error::upstream)?;
+    let r = dto::Resolved { mime: s.mime, size: s.size, duration_ms: s.duration_ms, loudness_db: s.loudness_db, source: s.source, kbps: (s.size * 8).checked_div(s.duration_ms).unwrap_or(0) };
     Ok((no_store(), Json(r)))
 }
 
-async fn audio(State(app): State<Shared>, Path(id): Path<String>, method: Method, headers: HeaderMap) -> Result<Response, Error> {
+async fn audio(State(app): State<Shared>, Path(id): Path<String>, Query(aq): Query<AudioQuery>, method: Method, headers: HeaderMap) -> Result<Response, Error> {
     check_video_id(&id)?;
-    let s = app.streams.get(&id).await.map_err(Error::upstream)?;
+    let q = aq.quality();
+    let s = app.streams.get(&id, q).await.map_err(Error::upstream)?;
     let size = s.size;
     let wanted = range::parse(headers.get(header::RANGE).and_then(|v| v.to_str().ok()), size);
     let mut resp = Response::builder()
@@ -222,7 +235,7 @@ async fn audio(State(app): State<Shared>, Path(id): Path<String>, method: Method
     if method == Method::HEAD {
         return Ok(resp.body(Body::empty()).expect("valid headers"));
     }
-    let body = app.streams.body(&id, start, end, size).await.map_err(Error::upstream)?;
+    let body = app.streams.body(&id, q, start, end, size).await.map_err(Error::upstream)?;
     Ok(resp.body(Body::from_stream(body)).expect("valid headers"))
 }
 
@@ -290,6 +303,15 @@ mod tests {
         assert!(check_video_id("dQw4w9WgXcQ").is_ok());
         assert!(check_video_id("dQw4w9WgXc").is_err());
         assert!(check_video_id("dQw4w9WgXc?").is_err());
+    }
+
+    #[test]
+    fn reads_quality() {
+        use audio::Quality;
+        assert_eq!(Quality::from_query(Some("low")), Quality::Low);
+        assert_eq!(Quality::from_query(Some("high")), Quality::High);
+        assert_eq!(Quality::from_query(Some("LOW")), Quality::High);
+        assert_eq!(Quality::from_query(None), Quality::High);
     }
 
     const T: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";

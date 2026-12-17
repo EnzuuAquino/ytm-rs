@@ -91,4 +91,6 @@ pub struct Resolved {
     pub duration_ms: u64,
     pub loudness_db: Option<f32>,
     pub source: &'static str,
+    /// Average bitrate, from size and length: how much mobile data a minute costs.
+    pub kbps: u64,
 }
