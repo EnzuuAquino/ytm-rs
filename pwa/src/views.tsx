@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Artists, CardRow, Status, TrackList, useLoad } from "./components";
 import { Icon } from "./icons";
+import { MoreButton } from "./menu";
 import { usePlayer } from "./player";
 import { go } from "./router";
 import { compact, thumb } from "./util";
@@ -56,7 +57,7 @@ export function SearchView({ q }: { q: string }) {
 
 export function CollectionView({ id, kind }: { id: string; kind: "album" | "playlist" }) {
   const { data, error, loading } = useLoad(kind + ":" + id, (s) => (kind === "album" ? api.album(id, s) : api.playlist(id, s)));
-  const { playList } = usePlayer();
+  const { playList, playShuffled } = usePlayer();
   return (
     <div className="page">
       <Status loading={loading} error={error} />
@@ -68,9 +69,20 @@ export function CollectionView({ id, kind }: { id: string; kind: "album" | "play
               <h1>{data.title}</h1>
               <p className="sub">{data.artists.length > 0 ? <Artists links={data.artists} /> : data.subtitle}</p>
               {data.artists.length > 0 && data.subtitle && <p className="sub small">{data.subtitle}</p>}
-              <button className="play" disabled={data.tracks.length === 0} onClick={() => playList(data.tracks, 0)}>
-                <Icon name="play" size={18} /> Reproducir
-              </button>
+              <div className="actions">
+                <button className="play" disabled={data.tracks.length === 0} onClick={() => playList(data.tracks, 0)}>
+                  <Icon name="play" size={18} /> Reproducir
+                </button>
+                <button className="play ghost" disabled={data.tracks.length < 2} onClick={() => playShuffled(data.tracks)}>
+                  <Icon name="shuffle" size={18} /> Aleatorio
+                </button>
+                {data.tracks.length > 0 && (
+                  <MoreButton
+                    label={data.is_album ? "Más opciones del álbum" : "Más opciones de la playlist"}
+                    target={{ title: data.title, sub: data.artists.map((a) => a.name).join(", ") || data.subtitle, thumbs: data.thumbs, tracks: data.tracks, artists: data.artists }}
+                  />
+                )}
+              </div>
             </div>
           </header>
           <TrackList tracks={data.tracks} numbered={data.is_album} showAlbum={!data.is_album} />
@@ -82,7 +94,7 @@ export function CollectionView({ id, kind }: { id: string; kind: "album" | "play
 
 export function ArtistView({ id }: { id: string }) {
   const { data, error, loading } = useLoad("artist:" + id, (s) => api.artist(id, s));
-  const { playList } = usePlayer();
+  const { playList, playShuffled } = usePlayer();
   return (
     <div className="page">
       <Status loading={loading} error={error} />
@@ -94,9 +106,14 @@ export function ArtistView({ id }: { id: string }) {
               <h1>{data.name}</h1>
               {data.monthly_audience != null && <p className="sub">{compact(data.monthly_audience)} oyentes por mes</p>}
               {data.monthly_audience == null && data.subscribers != null && <p className="sub">{compact(data.subscribers)} suscriptores</p>}
-              <button className="play" disabled={data.top.length === 0} onClick={() => playList(data.top, 0)}>
-                <Icon name="play" size={18} /> Reproducir
-              </button>
+              <div className="actions">
+                <button className="play" disabled={data.top.length === 0} onClick={() => playList(data.top, 0)}>
+                  <Icon name="play" size={18} /> Reproducir
+                </button>
+                <button className="play ghost" disabled={data.top.length < 2} onClick={() => playShuffled(data.top)}>
+                  <Icon name="shuffle" size={18} /> Aleatorio
+                </button>
+              </div>
             </div>
           </header>
           {data.top.length > 0 && (

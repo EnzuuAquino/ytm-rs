@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { checkToken, cleanToken, clearToken, hint, initToken, setToken } from "./api";
 import { Icon } from "./icons";
+import { MenuProvider } from "./menu";
 import { NowPlaying } from "./nowplaying";
 import { PlayerProvider, usePlayer } from "./player";
 import { useRoute } from "./router";
@@ -93,15 +94,17 @@ export default function App() {
 
   return (
     <PlayerProvider>
-      <nav className="top">
-        <button className="icon" onClick={() => history.back()} aria-label="Atrás"><Icon name="back" size={28} /></button>
-        <a className="brand" href="#/">YTML</a>
-        <DataSaver />
-      </nav>
-      <main>
-        <Pages />
-      </main>
-      <NowPlaying />
+      <MenuProvider>
+        <nav className="top">
+          <button className="icon" onClick={() => history.back()} aria-label="Atrás"><Icon name="back" size={28} /></button>
+          <a className="brand" href="#/">YTML</a>
+          <DataSaver />
+        </nav>
+        <main>
+          <Pages />
+        </main>
+        <NowPlaying />
+      </MenuProvider>
     </PlayerProvider>
   );
 }
