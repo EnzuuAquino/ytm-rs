@@ -55,3 +55,13 @@ Ideas pospuestas, por bloque.
 - Letra en la pantalla bloqueada o en la barra chica.
 - Activar NetEase como fuente opcional.
 - Copiar o compartir la letra.
+
+## Del Bloque 9 (cuenta de Google)
+
+- Crear, editar y borrar playlists; agregar canciones a una playlist.
+- Inicio personalizado (recomendaciones de tu cuenta) y búsqueda con tu cuenta.
+- Mandar lo escuchado al historial de YouTube (`report_play`), opcional.
+- Varias cuentas o canales de marca.
+- Iniciar sesión sin ir a la PC (p. ej. pegando cookies), si alguna vez hace falta.
+- Ver y quitar el Me gusta desde el menú ⋮ (hoy solo agrega; quitar, desde el reproductor).
+- Más de 200 canciones en "Me gusta" y playlists largas (paginación).

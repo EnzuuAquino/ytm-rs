@@ -25,8 +25,8 @@ assert.equal(D.coverKey("https://i.ytimg.com/vi/abc/hqdefault.jpg"), D.coverKey(
 assert.notEqual(D.coverKey("https://i.ytimg.com/vi/abc/hqdefault.jpg"), D.coverKey("https://i.ytimg.com/vi/xyz/hqdefault.jpg"));
 
 // Qualities and sizes.
-assert.ok(D.isQuality("normal") && !D.isQuality("max") && !D.isQuality(null));
-assert.deepEqual(D.QUALITIES.map((q) => q.id), ["low", "normal", "high"]);
+assert.ok(D.isQuality("normal") && D.isQuality("max") && !D.isQuality("best") && !D.isQuality(null));
+assert.deepEqual(D.QUALITIES.map((q) => q.id), ["low", "normal", "high", "max"]);
 assert.equal(D.percent(50, 200), 25);
 assert.equal(D.percent(5, null), 0);
 assert.equal(D.percent(300, 200), 100);

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use ytm_core::innertube::{self, Want};
+use ytm_core::webmusic;
 use ytm_core::ytmapi::Api;
 
 /// How long a resolved stream is used. googlevideo's URLs last about 6 h.
@@ -29,17 +30,19 @@ pub struct Stream {
     pub mime: &'static str,
     pub duration_ms: u64,
     pub loudness_db: Option<f32>,
-    /// Which player answered: "visionOS" or "iOS Producer".
+    /// Which player answered: "visionOS", "iOS Producer" or "Premium".
     pub source: &'static str,
 }
 
 /// Which stream of a song: the best (Opus, about 130-160 kbps), AAC at 128 kbps (the
-/// phone's "Normal" downloads), or the smallest (for mobile data).
+/// phone's "Normal" downloads), the smallest (for mobile data), or Premium's (itag 774 or
+/// 141, about 256 kbps, from the signed-in web player; the best signed out without Premium).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Quality {
     High,
     Normal,
     Low,
+    Max,
 }
 
 impl Quality {
@@ -49,13 +52,14 @@ impl Quality {
         match q {
             Some("low") => Self::Low,
             Some("normal") => Self::Normal,
+            Some("max") => Self::Max,
             _ => Self::High,
         }
     }
 
     fn want(self) -> Want {
         match self {
-            Self::High => Want::Play,
+            Self::High | Self::Max => Want::Play,
             Self::Normal => Want::Aac,
             Self::Low => Want::Small,
         }
@@ -106,14 +110,15 @@ const FRESH_VISITORS: u32 = 3;
 
 pub struct Streams {
     api: Arc<Api>,
+    account: Arc<crate::account::Account>,
     kept: Mutex<HashMap<Key, (Arc<Stream>, Instant)>>,
     /// One resolve per song at a time: the page asks for its info and its audio at once.
     resolving: Mutex<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Streams {
-    pub fn new(api: Arc<Api>) -> Self {
-        Self { api, kept: Default::default(), resolving: Default::default() }
+    pub fn new(api: Arc<Api>, account: Arc<crate::account::Account>) -> Self {
+        Self { api, account, kept: Default::default(), resolving: Default::default() }
     }
 
     fn cached(&self, key: &Key) -> Option<Arc<Stream>> {
@@ -132,7 +137,10 @@ impl Streams {
         if let Some(s) = self.cached(&key) {
             return Ok(s);
         }
-        let got = self.resolve(id, q.want()).await;
+        let got = match q {
+            Quality::Max => self.premium(id).await,
+            _ => self.resolve(id, q.want()).await,
+        };
         self.resolving.lock().unwrap().remove(&key);
         let s = Arc::new(got?);
         let mut kept = self.kept.lock().unwrap();
@@ -153,6 +161,22 @@ impl Streams {
         if kept.get(&key).is_some_and(|(s, _)| Arc::ptr_eq(s, stale)) {
             kept.remove(&key);
         }
+    }
+
+    /// Premium's stream from the signed-in web player; without Premium (or if it fails),
+    /// the best signed out.
+    async fn premium(&self, id: &str) -> anyhow::Result<Stream> {
+        if let Some(session) = self.api.account()
+            && self.account.is_premium(&self.api).await
+        {
+            let http = ytm_core::proxy::http();
+            match session.audio_stream(&http, &self.account.solver, id, Want::Play).await {
+                Ok(webmusic::Audio::YouTube(s)) => return Ok(Stream::from(s, webmusic::UA, "Premium")),
+                Ok(webmusic::Audio::Feed(_)) => log::info!("{id}: a podcast's feed file; playing it signed out"),
+                Err(e) => log::warn!("{id}: Premium web player: {e:#}; playing it signed out"),
+            }
+        }
+        self.resolve(id, Want::Play).await
     }
 
     /// visionOS (Opus or AAC); again with a fresh visitor ID, which is the usual cure; then

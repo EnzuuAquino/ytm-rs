@@ -4,6 +4,7 @@ import { downloads } from "./downloads";
 import * as Q from "./queue";
 import type { Track } from "./types";
 import { names, thumb } from "./util";
+import { account } from "./account";
 
 interface PlayerState {
   queue: Q.Item[];
@@ -60,6 +61,12 @@ export function useTime(): TimeState {
 const ms = "mediaSession" in navigator ? navigator.mediaSession : null;
 
 const LOW_KEY = "ytml.lowData";
+
+/** What to ask the server for: the small stream to save data, else Premium's with Premium. */
+function streamQuality(low: boolean): "low" | "max" | undefined {
+  if (low) return "low";
+  return account.snapshot()?.premium ? "max" : undefined;
+}
 /** Waits before each new try when the connection drops mid-song (s); then it gives up. */
 const RETRY_WAIT = [1, 3, 6, 12, 20, 30, 30];
 /** Buffering this long (s) with no sound counts as a dropped connection. */
@@ -159,12 +166,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (e.name !== "AbortError" && e.name !== "NotSupportedError") setError("No se pudo reproducir: " + e.message);
       });
     };
-    if (!downloads.isDone(id)) return start(api.audioUrl(id, lowRef.current));
+    if (!downloads.isDone(id)) return start(api.audioUrl(id, streamQuality(lowRef.current)));
     void downloads.blob(id).then((b) => {
       if (n !== loads.current) {
         return;
       }
-      start(b ? URL.createObjectURL(b) : api.audioUrl(id, lowRef.current));
+      start(b ? URL.createObjectURL(b) : api.audioUrl(id, streamQuality(lowRef.current)));
     });
   }, []);
 

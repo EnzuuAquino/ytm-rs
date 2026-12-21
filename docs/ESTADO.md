@@ -1,0 +1,35 @@
+# Estado del proyecto YTML
+
+Fork de ytm-rs para escuchar YouTube Music desde el celu (PWA) con un servidor propio en la PC.
+
+## Bloques
+
+| # | Bloque | Estado |
+| --- | --- | --- |
+| 1 | Fork compila en la PC | Hecho |
+| 2 | `ytm-core` (núcleo sin interfaz) | Hecho (PR 1) |
+| 3 | `ytm-server` (backend mínimo) | Hecho (PR 2) |
+| 4 | PWA base | Hecho (PR 3) |
+| 5 | Uso fuera de casa (Tailscale, ahorro de datos, arranque automático) | Hecho (PR 4) |
+| 6 | Cola, aleatorio, repetir | Hecho (PR 5) |
+| 7 | Descargas sin conexión | Hecho (PR 6) |
+| 8 | Letras | Hecho (PR 7) |
+| 9 | Login con Google | En curso: ver `BLOQUE9.md` |
+
+## Cómo correr todo (PC de casa)
+
+- Compilar: `cd C:\Users\Enzu\Documents\YTM-PLAYER\ytm-rs`, `$env:CARGO_TARGET_DIR="F:\ytm-rs-target"`,
+  `cargo build --release` (app de escritorio + servidor) y `cd pwa; npm ci; npm run build`.
+- Antes de recompilar: `scripts\windows\detener-servidor.ps1`. Después: `scripts\windows\iniciar-servidor.ps1`
+  (o reiniciar sesión de Windows: la tarea "YTML servidor" lo arranca sola).
+- Celu: `https://desktop-t91h85d.tail7f1ac6.ts.net/` con Tailscale (`tailscale serve --bg 8787`).
+- Token: `%APPDATA%\ytm-server\data\token.txt`. Log: `%LOCALAPPDATA%\ytm-server\`.
+
+## Próximo paso
+
+Terminar el Bloque 9 (instalar en la PC, conectar la cuenta, prueba de Enzo, PR). Después: Bloque 10+
+(audio avanzado, Jam, scrobbling, app Android) según prioridad.
+
+## Al retomar
+
+Leer este archivo, el checklist del bloque (`docs/BLOQUEx.md`), `git log`, `git status` y `git diff` de la rama.

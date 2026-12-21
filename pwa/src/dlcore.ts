@@ -2,16 +2,17 @@
 // Kept apart so `npm test` can check them in Node.
 
 /** A download's quality, as `/api/audio?quality=` takes it. */
-export type Quality = "low" | "normal" | "high";
+export type Quality = "low" | "normal" | "high" | "max";
 
 export const QUALITIES: { id: Quality; label: string; detail: string; mbPerMin: number }[] = [
   { id: "low", label: "Ahorro", detail: "Opus 50-70 kbps, ≈0,5 MB por minuto", mbPerMin: 0.5 },
   { id: "normal", label: "Normal", detail: "AAC 128 kbps, ≈1 MB por minuto", mbPerMin: 1 },
   { id: "high", label: "Alta", detail: "Opus 130-160 kbps, ≈1,2 MB por minuto", mbPerMin: 1.2 },
+  { id: "max", label: "Máxima", detail: "Solo con Premium: Opus o AAC ≈256 kbps, ≈2 MB por minuto (sin Premium baja como Alta)", mbPerMin: 2 },
 ];
 
 export function isQuality(q: unknown): q is Quality {
-  return q === "low" || q === "normal" || q === "high";
+  return q === "low" || q === "normal" || q === "high" || q === "max";
 }
 
 /** Each request asks the server for this much of the song (it fetches 1 MB at a time too). */

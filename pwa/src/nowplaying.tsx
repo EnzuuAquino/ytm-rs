@@ -5,6 +5,7 @@ import { href } from "./router";
 import { DownloadMark } from "./dlui";
 import { downloads, useDownloads, useOnline } from "./downloads";
 import { Icon } from "./icons";
+import { LikeButton } from "./accountui";
 import { LyricsPanel } from "./lyricsui";
 import { duration, thumb } from "./util";
 
@@ -174,6 +175,8 @@ export function NowPlaying() {
       <div className="fullhead">
         <button className="icon" onClick={close} aria-label="Cerrar"><Icon name="down" size={30} /></button>
         <span className="small">{p.index + 1} de {p.queue.length}</span>
+        <span className="headright">
+        <LikeButton id={t.id} />
         <button
           className={showLyrics ? "icon mode on" : "icon mode"}
           onClick={toggleLyrics}
@@ -182,6 +185,7 @@ export function NowPlaying() {
         >
           <Icon name="lyrics" />
         </button>
+        </span>
       </div>
       {showLyrics ? <LyricsPanel track={t} /> : <img className="cover" src={thumb(t.thumbs, 544)} alt="" />}
       <div className="fullmeta">
