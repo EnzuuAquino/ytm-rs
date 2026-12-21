@@ -12,7 +12,8 @@
 //!
 //! Better Lyrics is asked through the maintainer's caching proxy, which needs no token. Only
 //! with `YTM_LYRICS_DIRECT=1` is the API itself the fallback: it needs a JWT, obtained by
-//! exchanging a Cloudflare Turnstile token (see turnstile.rs). JWTs last 24 h and are cached
+//! exchanging a Cloudflare Turnstile token (the app's `turnstile.rs`, handed in as a
+//! [`Challenge`]; without one the direct route has no token). JWTs last 24 h and are cached
 //! on disk.
 
 use std::collections::HashMap;
@@ -389,10 +390,14 @@ pub fn copy_text(l: &Lyrics) -> String {
 
 // ------------------------------------------------------------------- API client
 
+/// Runs the Turnstile challenge (blocking) and returns its token: the desktop app's
+/// webview. Only asked with `YTM_LYRICS_DIRECT`.
+pub type Challenge = std::sync::Arc<dyn Fn() -> anyhow::Result<String> + Send + std::marker::Sync>;
+
 pub struct Client {
     http: reqwest::Client,
     jwt_file: PathBuf,
-    webview_profile: PathBuf,
+    challenge: Option<Challenge>,
     jwt: tokio::sync::Mutex<Option<String>>,
     /// When the Turnstile challenge last failed; it isn't retried for a while, so
     /// every new song doesn't start another WebView2.
@@ -429,7 +434,7 @@ pub struct Query<'a> {
 }
 
 impl Client {
-    pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
+    pub fn new(http: reqwest::Client, data_dir: &Path, challenge: Option<Challenge>) -> Self {
         let jwt_file = data_dir.join("lyrics_jwt");
         let cached = std::fs::read_to_string(&jwt_file).ok().filter(|t| jwt_seconds_left(t) > 3600);
         let disk = std::sync::Arc::new(crate::lyrics_cache::DiskCache::new(data_dir.join("lyrics_cache"), CACHE_TTL, CACHE_TTL_NONE));
@@ -437,7 +442,7 @@ impl Client {
         Self {
             http,
             jwt_file,
-            webview_profile: data_dir.join("webview-lyrics"),
+            challenge,
             jwt: tokio::sync::Mutex::new(cached),
             challenge_failed: Default::default(),
             proxy_down: Default::default(),
@@ -727,8 +732,10 @@ impl Client {
         if self.challenge_failed.lock().unwrap().is_some_and(|at| at.elapsed() < CHALLENGE_RETRY) {
             anyhow::bail!("lyrics verification failed recently; retrying later");
         }
-        let profile = self.webview_profile.clone();
-        let turnstile = match tokio::task::spawn_blocking(move || crate::turnstile::obtain(profile)).await? {
+        let Some(challenge) = self.challenge.clone() else {
+            anyhow::bail!("no Turnstile challenge here, so no lyrics API token");
+        };
+        let turnstile = match tokio::task::spawn_blocking(move || challenge()).await? {
             Ok(t) => t,
             Err(e) => {
                 *self.challenge_failed.lock().unwrap() = Some(std::time::Instant::now());

@@ -101,6 +101,9 @@ impl std::fmt::Display for Stalled {
 
 impl std::error::Error for Stalled {}
 
+/// Fresh visitor IDs tried for a song whose stream URL googlevideo keeps refusing.
+const FRESH_VISITORS: u32 = 3;
+
 pub struct Streams {
     api: Arc<Api>,
     kept: Mutex<HashMap<Key, (Arc<Stream>, Instant)>>,
@@ -179,18 +182,29 @@ impl Streams {
     }
 
     /// The answer to bytes `a..=b` of the song, its status checked. A refused URL is
-    /// resolved again, once; the file must keep its size (`size`).
+    /// resolved again; refused again, it's resolved with a fresh visitor ID (a kept one
+    /// googlevideo has taken against refuses every song's audio), up to `FRESH_VISITORS`
+    /// times, since a new one is refused too now and then. The file must keep its size
+    /// (`size`).
     async fn open(&self, id: &str, q: Quality, a: u64, b: u64, size: u64) -> anyhow::Result<reqwest::Response> {
-        let s = self.get(id, q).await?;
-        match fetch(&s, a, b).await {
-            Err(e) if e.is::<Expired>() => {
-                log::info!("{id}: stream URL refused; resolving it again");
-                self.forget(id, q, &s);
-                let s = self.get(id, q).await?;
-                anyhow::ensure!(s.size == size, "the song's file changed size ({size} → {} bytes)", s.size);
-                fetch(&s, a, b).await
+        let mut s = self.get(id, q).await?;
+        let mut tries = 0;
+        loop {
+            match fetch(&s, a, b).await {
+                Err(e) if e.is::<Expired>() && tries < 1 + FRESH_VISITORS => {
+                    tries += 1;
+                    if tries >= 2 {
+                        log::info!("{id}: stream URL refused again; resolving it with new visitor data");
+                        self.api.visitor_data(true).await?;
+                    } else {
+                        log::info!("{id}: stream URL refused; resolving it again");
+                    }
+                    self.forget(id, q, &s);
+                    s = self.get(id, q).await?;
+                    anyhow::ensure!(s.size == size, "the song's file changed size ({size} → {} bytes)", s.size);
+                }
+                r => return r,
             }
-            r => r,
         }
     }
 

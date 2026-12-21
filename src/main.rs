@@ -34,8 +34,6 @@ mod scrobble_store;
 mod scrobble_tests;
 mod login;
 mod listenbrainz;
-mod lyrics;
-mod lyrics_cache;
 #[cfg(target_os = "macos")]
 mod macos;
 mod m4a;
@@ -64,7 +62,7 @@ mod proxy_webview;
 
 // The API, its pages and data types, links, languages and the app's text, the sign-in
 // vault and the proxy live in ytm-core; these keep their `crate::` paths here.
-pub use ytm_core::{i18n, innertube, jsc, locale, tr, unix_ms, unix_secs, vault, webmusic, ytm, ytmapi};
+pub use ytm_core::{i18n, innertube, jsc, locale, lyrics, lyrics_cache, tr, unix_ms, unix_secs, vault, webmusic, ytm, ytmapi};
 
 /// ytm-core's links, and the one pasted into an egui text field.
 pub mod link {

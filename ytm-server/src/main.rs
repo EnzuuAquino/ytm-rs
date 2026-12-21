@@ -7,6 +7,7 @@
 mod audio;
 mod auth;
 mod dto;
+mod lyrics;
 mod pwa;
 mod range;
 mod thumb;
@@ -22,7 +23,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde::Deserialize;
 use ytm_core::ytm;
 use ytm_core::ytmapi::Api;
@@ -32,15 +33,16 @@ const PAGE: &str = include_str!("../static/index.html");
 /// Songs a playlist answers with at most.
 const PLAYLIST_LIMIT: usize = 200;
 
-struct App {
+pub(crate) struct App {
     api: Arc<Api>,
     streams: Arc<audio::Streams>,
+    lyrics: Arc<ytm_core::lyrics::Client>,
     token: String,
     /// The built phone app's files.
     pwa: PathBuf,
 }
 
-type Shared = Arc<App>;
+pub(crate) type Shared = Arc<App>;
 
 /// An error answered as `{"error": "..."}`.
 pub(crate) struct Error(StatusCode, String);
@@ -62,7 +64,7 @@ impl IntoResponse for Error {
     }
 }
 
-fn no_store() -> [(header::HeaderName, &'static str); 1] {
+pub(crate) fn no_store() -> [(header::HeaderName, &'static str); 1] {
     [(header::CACHE_CONTROL, "no-store")]
 }
 
@@ -82,7 +84,7 @@ fn check_id(id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_video_id(id: &str) -> Result<(), Error> {
+pub(crate) fn check_video_id(id: &str) -> Result<(), Error> {
     check_id(id)?;
     if id.len() != 11 {
         return Err(Error::bad("not a valid video id"));
@@ -250,6 +252,7 @@ fn router(app: Shared) -> Router {
         .route("/resolve/{id}", get(resolve))
         .route("/audio/{id}", get(audio))
         .route("/thumb", get(thumb::get))
+        .route("/lyrics/{id}", post(lyrics::get))
         .fallback(|| async { Error(StatusCode::NOT_FOUND, "no such endpoint".into()) })
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()
@@ -274,7 +277,8 @@ async fn main() -> anyhow::Result<()> {
     }
     let api = Arc::new(Api::new(&dir));
     let pwa = pwa::dir();
-    let app = Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, token, pwa });
+    let lyrics = Arc::new(ytm_core::lyrics::Client::new(ytm_core::proxy::http(), &dir, None));
+    let app = Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, lyrics, token, pwa });
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!("data in {}", dir.display());
     log::info!("listening on http://{addr}");
@@ -322,7 +326,8 @@ mod tests {
     fn app_with(pwa: PathBuf) -> Router {
         let dir = std::env::temp_dir().join("ytm-server-router-test");
         let api = Arc::new(Api::new(&dir));
-        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, token: T.to_owned(), pwa }))
+        let lyrics = Arc::new(ytm_core::lyrics::Client::new(reqwest::Client::new(), &dir, None));
+        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, lyrics, token: T.to_owned(), pwa }))
     }
 
     fn app() -> Router {

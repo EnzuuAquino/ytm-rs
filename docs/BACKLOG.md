@@ -46,3 +46,12 @@ Ideas pospuestas, por bloque.
 - Portada en la pantalla bloqueada sin conexión (hoy Chrome la pide a internet).
 - Descargar solo con wifi (opción), cuando el navegador permita distinguirlo.
 - Pasar las descargas ya hechas a otra calidad.
+
+## Del Bloque 8 (letras)
+
+- Karaoke palabra por palabra (las fuentes "rich" ya traen los tiempos; hoy se muestra por línea).
+- Traducción y romanización (el escritorio tiene `translate.rs`).
+- Adelantar/atrasar la letra por canción si viene desfasada.
+- Letra en la pantalla bloqueada o en la barra chica.
+- Activar NetEase como fuente opcional.
+- Copiar o compartir la letra.

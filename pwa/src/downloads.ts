@@ -6,6 +6,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { authHeader } from "./api";
 import { CHUNK, contentRange, coverKey, isQuality, nextRange, PIECE_WAIT, type Quality } from "./dlcore";
+import { hasLyrics, keepLyrics, lyricsFor } from "./lyrics";
 import * as S from "./store";
 import type { Link, Thumb, Track } from "./types";
 import { thumb } from "./util";
@@ -98,9 +99,27 @@ class Downloads {
       console.warn("downloads:", e);
     }
     this.changed();
-    window.addEventListener("online", () => { this.full = false; this.pump(); });
+    window.addEventListener("online", () => { this.full = false; this.pump(); void this.backfillLyrics(); });
     this.pump();
+    void this.backfillLyrics();
   }
+
+  /** Lyrics for downloaded songs that don't have them kept yet (downloaded before Block 8,
+   * or offline when they finished): one at a time, only with a connection. */
+  private async backfillLyrics() {
+    if (this.backfilling || !navigator.onLine) return;
+    this.backfilling = true;
+    try {
+      for (const s of [...this.songs.values()]) {
+        if (s.state !== "done" || (await hasLyrics(s.id))) continue;
+        if (!navigator.onLine) break;
+        await lyricsFor(s.track).catch(() => {});
+      }
+    } finally {
+      this.backfilling = false;
+    }
+  }
+  private backfilling = false;
 
   subscribe = (f: () => void) => {
     this.listeners.add(f);
@@ -299,6 +318,8 @@ class Downloads {
       });
       if (this.songs.has(id)) this.songs.set(id, fin);
       this.changed();
+      // Its lyrics too, to read them with no connection.
+      keepLyrics(fin.track);
     } catch (e) {
       if (e instanceof Stopped || signal.aborted || !this.songs.has(id)) return;
       const cur = this.songs.get(id) ?? s;
