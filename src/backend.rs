@@ -1017,7 +1017,11 @@ impl Backend {
         let data_dir = storage;
         ytdlp::remove_leftover_cookies(&data_dir);
         let http = crate::proxy::http();
-        let lyrics = Arc::new(lyrics::Client::new(http.clone(), &data_dir));
+        let lyrics = {
+            let profile = data_dir.join("webview-lyrics");
+            let challenge: lyrics::Challenge = Arc::new(move || crate::turnstile::obtain(profile.clone()));
+            Arc::new(lyrics::Client::new(http.clone(), &data_dir, Some(challenge)))
+        };
         let translate = Arc::new(crate::translate::Client::new(http, &data_dir));
         let jsc = Arc::new(jsc::Solver::new(&data_dir));
         let api = Arc::new(ytmapi::Api::new(&data_dir));

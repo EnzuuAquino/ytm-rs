@@ -9,6 +9,8 @@ pub mod innertube;
 pub mod jsc;
 pub mod link;
 pub mod locale;
+pub mod lyrics;
+pub mod lyrics_cache;
 pub mod model;
 pub mod pages;
 pub mod proxy;

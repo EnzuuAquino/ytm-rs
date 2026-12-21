@@ -22,6 +22,10 @@ serde_json = "1.0.151"
 sha1 = "0.10.7"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 url = "2.5.8"
+# Lyrics: matching titles (lyrics.rs) and the gzip files kept on disk (lyrics_cache.rs).
+unicode-normalization = "0.1.26"
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+roxmltree = "0.21.1"
 uuid = { version = "1.27", features = ["v4"] }
 # The interface in the listener's language, from ../locales/, built in (i18n.rs).
 fluent-templates = "0.15.1"

@@ -5,6 +5,7 @@ import { href } from "./router";
 import { DownloadMark } from "./dlui";
 import { downloads, useDownloads, useOnline } from "./downloads";
 import { Icon } from "./icons";
+import { LyricsPanel } from "./lyricsui";
 import { duration, thumb } from "./util";
 
 function Seek() {
@@ -121,9 +122,16 @@ function QueueList() {
   );
 }
 
+const LYRICS_KEY = "ytml.showLyrics";
+
 export function NowPlaying() {
   const p = usePlayer();
   const [open, setOpen] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(() => localStorage.getItem(LYRICS_KEY) === "1");
+  const toggleLyrics = () => {
+    localStorage.setItem(LYRICS_KEY, showLyrics ? "0" : "1");
+    setShowLyrics(!showLyrics);
+  };
 
   // The phone's back button closes the big player instead of leaving the page.
   useEffect(() => {
@@ -166,9 +174,16 @@ export function NowPlaying() {
       <div className="fullhead">
         <button className="icon" onClick={close} aria-label="Cerrar"><Icon name="down" size={30} /></button>
         <span className="small">{p.index + 1} de {p.queue.length}</span>
-        <span className="icon" />
+        <button
+          className={showLyrics ? "icon mode on" : "icon mode"}
+          onClick={toggleLyrics}
+          aria-pressed={showLyrics}
+          aria-label={showLyrics ? "Ocultar letra" : "Ver letra"}
+        >
+          <Icon name="lyrics" />
+        </button>
       </div>
-      <img className="cover" src={thumb(t.thumbs, 544)} alt="" />
+      {showLyrics ? <LyricsPanel track={t} /> : <img className="cover" src={thumb(t.thumbs, 544)} alt="" />}
       <div className="fullmeta">
         <div className="title">{t.title}</div>
         <div className="sub" onClick={close}>
