@@ -39,7 +39,7 @@ Better Lyrics (por el proxy del autor original de ytm-rs), Unison, LRCLib y la p
 
 ## Arreglo del audio (encontrado al probar este bloque)
 
-YouTube empezó a rechazar (403) el audio de casi todas las canciones con el identificador
+YouTube empezó a rechazar (403) el audio de muchas canciones con el identificador
 anónimo de visitante que el servidor tenía guardado; con datos limpios andaba. Ahora, si la
 URL del audio es rechazada dos veces, el servidor pide un identificador nuevo y reintenta,
 hasta 3 veces (`ytm-server/src/audio.rs`, `FRESH_VISITORS`).
