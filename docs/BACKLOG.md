@@ -70,3 +70,12 @@ Ideas pospuestas, por bloque.
 - Deshacer después de quitar una canción de una playlist.
 - Que la descarga de una playlist se actualice al editarla.
 - Mandar al historial lo escuchado sin conexión, al volver a tener señal.
+
+## Del Bloque 11 (sonido)
+
+- Subir el volumen de las canciones muy bajas (necesita Web Audio).
+- Velocidad y tono, y saltear silencios.
+- Transiciones según el final real del tema o con cruce de graves (el escritorio las tiene).
+- Un ajuste de ecualizador por canción o por auricular.
+- Temporizador para dormir.
+- iPhone: volumen parejo y transiciones (Safari no deja cambiar el volumen de un `<audio>`).

@@ -15,7 +15,8 @@ Fork de ytm-rs para escuchar YouTube Music desde el celu (PWA) con un servidor p
 | 7 | Descargas sin conexión | Hecho (PR 6) |
 | 8 | Letras | Hecho (PR 7) |
 | 9 | Login con Google | Hecho (PR 8); pendientes de confirmar en `BLOQUE9.md` |
-| 10 | Playlists e Inicio personal | Hecho (`BLOQUE10.md`) |
+| 10 | Playlists e Inicio personal | Hecho (PR 9, `BLOQUE10.md`) |
+| 11 | Audio avanzado | En curso (`BLOQUE11.md`) |
 
 ## Cómo correr todo (PC de casa)
 
@@ -28,9 +29,9 @@ Fork de ytm-rs para escuchar YouTube Music desde el celu (PWA) con un servidor p
 
 ## Próximo paso
 
-Elegir el Bloque 11 con Enzo (ideas: audio avanzado, app Android nativa; ver `BACKLOG.md`). La PC queda en la rama
-`bloque-10-playlists`, con el mismo código que `main`: pasarla a `main` antes del próximo bloque. Siguen por confirmar los
-pendientes del Bloque 9.
+Bloque 11, rama `claude/project-thread-ejugf6`: instalarlo en la PC (solo cambia la PWA: `cd pwa; npm ci; npm run build`) y
+que Enzo lo pruebe en el celu. El ecualizador se queda solo si pasa la prueba con la pantalla bloqueada. Queda para después
+la app Android nativa. Siguen por confirmar los pendientes del Bloque 9.
 
 ## Al retomar
 

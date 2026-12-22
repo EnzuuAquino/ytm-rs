@@ -244,6 +244,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void askLoudness(id, streamQuality(lowRef.current)).then((db) => {
       if (songOf.current.get(el) !== id || !sound.get().level) return;
       levels.current.set(el, levelGain(db));
+      // Not heard yet: no need to go there in steps.
+      if (el !== audio.current || el.currentTime < 0.1) shown.current.set(el, levelGain(db));
       setVolumesRef.current();
     });
   };
