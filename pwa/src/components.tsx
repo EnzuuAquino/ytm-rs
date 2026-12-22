@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DownloadMark } from "./dlui";
 import { downloads, useDownloads, useOnline } from "./downloads";
 import { MoreButton, useToast } from "./menu";
 import { usePlayer } from "./player";
-import { href, type Route } from "./router";
+import { go, href, type Route } from "./router";
 import type { Card, Link, Track } from "./types";
 import { duration, thumb } from "./util";
 
@@ -29,8 +29,37 @@ export function songTarget(t: Track) {
   return { title: t.title, sub: t.artists.map((a) => a.name).join(", "), thumbs: t.thumbs, tracks: [t], album: t.album, artists: t.artists };
 }
 
-/** A list of songs; tapping one plays the list from there. */
-export function TrackList({ tracks, numbered = false, showAlbum = true }: { tracks: Track[]; numbered?: boolean; showAlbum?: boolean }) {
+/** The search box: Home's, and the results page's. */
+export function SearchBar({ q, focus = false }: { q: string; focus?: boolean }) {
+  const [text, setText] = useState(q);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => setText(q), [q]);
+  return (
+    <form
+      className="searchbar"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const v = text.trim();
+        if (v) go({ name: "search", q: v });
+        input.current?.blur();
+      }}
+    >
+      <input
+        ref={input}
+        type="search"
+        enterKeyHint="search"
+        placeholder="Buscar canciones, álbumes, artistas"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        autoFocus={focus}
+      />
+    </form>
+  );
+}
+
+/** A list of songs; tapping one plays the list from there. With `rows`, columns of that
+ * many side by side. */
+export function TrackList({ tracks, numbered = false, showAlbum = true, rows }: { tracks: Track[]; numbered?: boolean; showAlbum?: boolean; rows?: number }) {
   const { current, playList } = usePlayer();
   const online = useOnline();
   useDownloads();
@@ -43,7 +72,7 @@ export function TrackList({ tracks, numbered = false, showAlbum = true }: { trac
     playList(here, here.indexOf(tracks[i]));
   };
   return (
-    <ul className="tracks">
+    <ul className={rows ? "tracks columns" : "tracks"} style={rows ? { gridTemplateRows: `repeat(${rows}, auto)` } : undefined}>
       {tracks.map((t, i) => (
         <li
           key={t.id + i}

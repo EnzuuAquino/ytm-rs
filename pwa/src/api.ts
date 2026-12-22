@@ -1,4 +1,5 @@
-import type { Account, Artist, Collection, Library, SearchResult, Track } from "./types";
+import type { Heard, Schedule } from "./playscore";
+import type { Account, Artist, Collection, Home, Library, PlaylistChoice, Privacy, SearchResult, Track } from "./types";
 
 const KEY = "ytml.token";
 
@@ -66,16 +67,16 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return send<T>(path, { signal });
 }
 
-async function post<T>(path: string, body?: unknown): Promise<T> {
-  return send<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), json: body !== undefined });
+async function post<T>(path: string, body?: unknown, keepalive = false): Promise<T> {
+  return send<T>(path, { keepalive, method: "POST", body: body === undefined ? undefined : JSON.stringify(body), json: body !== undefined });
 }
 
-async function send<T>(path: string, o: { method?: string; body?: string; json?: boolean; signal?: AbortSignal }): Promise<T> {
+async function send<T>(path: string, o: { method?: string; body?: string; json?: boolean; keepalive?: boolean; signal?: AbortSignal }): Promise<T> {
   let r: Response;
   try {
     const headers: Record<string, string> = { Authorization: "Bearer " + token() };
     if (o.json) headers["Content-Type"] = "application/json";
-    r = await fetch(path, { method: o.method, headers, body: o.body, signal: o.signal, cache: "no-store" });
+    r = await fetch(path, { method: o.method, headers, body: o.body, signal: o.signal, keepalive: o.keepalive, cache: "no-store" });
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
     throw new ApiError(0, "No hay conexión con el servidor");
@@ -102,6 +103,20 @@ export const api = {
   history: (signal?: AbortSignal) => get<Track[]>("/api/history", signal),
   liked: (id: string, signal?: AbortSignal) => get<{ liked: boolean }>("/api/like/" + enc(id), signal),
   setLiked: (id: string, like: boolean) => post<{ liked: boolean }>("/api/like/" + enc(id), { like }),
+  home: (params?: string, signal?: AbortSignal) => get<Home>("/api/home" + (params ? "?params=" + enc(params) : ""), signal),
+  homeMore: (more: string) => get<Home>("/api/home?more=" + enc(more)),
+  playlistsFor: (song: string, signal?: AbortSignal) => get<PlaylistChoice[]>("/api/playlists/for/" + enc(song), signal),
+  createPlaylist: (title: string, songs: string[]) => post<{ id: string }>("/api/playlists", { title, songs }),
+  /** `added: false`: some were there already and `ask` was asked; nothing went in. */
+  addToPlaylist: (id: string, songs: string[], duplicates: "ask" | "skip" | "add") => post<{ added: boolean }>(`/api/playlists/${enc(id)}/add`, { songs, duplicates }),
+  removeFromPlaylist: (id: string, song: string, set_id: string | null) => post(`/api/playlists/${enc(id)}/remove`, { song, set_id }),
+  moveInPlaylist: (id: string, set_id: string, before: string | null) => post(`/api/playlists/${enc(id)}/move`, { set_id, before }),
+  playlistDetails: (id: string, signal?: AbortSignal) => get<{ privacy: Privacy | null }>(`/api/playlists/${enc(id)}/details`, signal),
+  editPlaylist: (id: string, title: string, description: string, privacy?: Privacy) => post(`/api/playlists/${enc(id)}/details`, { title, description, privacy }),
+  deletePlaylist: (id: string) => post(`/api/playlists/${enc(id)}/delete`),
+  playStarted: (song: string) => post<Schedule>("/api/plays/" + enc(song)),
+  /** Sent even while the app closes. */
+  playHeard: (play: string, h: Heard) => post(`/api/plays/${enc(play)}/time`, h, true),
   /**
    * For `<audio src>`: a media element can't send headers, so the token goes in the URL.
    * `low`: the small stream, for mobile data; `max`: Premium's, when the account has it.

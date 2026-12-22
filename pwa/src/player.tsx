@@ -5,6 +5,7 @@ import * as Q from "./queue";
 import type { Track } from "./types";
 import { names, thumb } from "./util";
 import { account } from "./account";
+import { plays } from "./plays";
 
 interface PlayerState {
   queue: Q.Item[];
@@ -186,6 +187,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Starts the current song whenever another place in the queue becomes the current one.
   useEffect(() => {
+    plays.end();
     const a = audio.current;
     // The song the app opened with: never start playing by itself then.
     const opening = item !== null && item.key === openedKey.current;
@@ -375,6 +377,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const onTime = () => {
     const a = audio.current;
+    if (a && !a.paused) plays.tick(a.currentTime);
     if (a && a.currentTime > 0) resumeAt.current = a.currentTime;
     if (a && !a.paused && Date.now() - savedAt.current > SAVE_EVERY * 1000) savePos(a.currentTime);
     if (a) setTime({ time: a.currentTime, duration: isFinite(a.duration) ? a.duration : current?.duration ?? 0 });
@@ -418,6 +421,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
+  // The app closes: what was heard until now.
+  useEffect(() => {
+    const leave = (e: PageTransitionEvent) => { if (!e.persisted) plays.end(); };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
+
   // No try left waiting once the page goes away.
   useEffect(() => cancelRetry, []);
 
@@ -447,13 +457,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             if (a && !a.ended) savePos(a.currentTime);
           }}
           onWaiting={onWaiting}
-          onPlaying={() => { cancelStall(); setLoading(false); tries.current = 0; setError(null); position(); }}
+          onPlaying={() => { if (item && audio.current) plays.begin(item.key, item.track.id, audio.current.currentTime); cancelStall(); setLoading(false); tries.current = 0; setError(null); position(); }}
           onCanPlay={() => setLoading(false)}
           onLoadedMetadata={() => { onTime(); position(); }}
           onDurationChange={() => { onTime(); position(); }}
           onSeeked={() => { onTime(); position(); }}
           onTimeUpdate={onTime}
           onEnded={() => {
+            plays.end();
             const cur = qRef.current;
             if (cur.repeat === "one") return again();
             const i = playableAfter(cur);

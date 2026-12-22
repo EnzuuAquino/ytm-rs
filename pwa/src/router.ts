@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
-// Hash routes: #/ (search), #/search?q=…, #/album/ID, #/playlist/ID, #/artist/ID, #/downloads, #/library.
+// Hash routes: #/ (Home), #/search?q=…, #/album/ID, #/playlist/ID, #/artist/ID, #/downloads, #/library.
 export type Route =
+  | { name: "home" }
   | { name: "search"; q: string }
   | { name: "downloads" }
   | { name: "library" }
@@ -18,11 +19,13 @@ export function parse(hash: string): Route {
   }
   if (parts.length === 1 && parts[0] === "downloads") return { name: "downloads" };
   if (parts.length === 1 && parts[0] === "library") return { name: "library" };
-  return { name: "search", q: new URLSearchParams(query).get("q") ?? "" };
+  const q = new URLSearchParams(query).get("q") ?? "";
+  return parts[0] === "search" || q ? { name: "search", q } : { name: "home" };
 }
 
 export function href(r: Route): string {
-  if (r.name === "search") return r.q ? "#/search?q=" + encodeURIComponent(r.q) : "#/";
+  if (r.name === "home") return "#/";
+  if (r.name === "search") return "#/search?q=" + encodeURIComponent(r.q);
   if (r.name === "downloads") return "#/downloads";
   if (r.name === "library") return "#/library";
   return `#/${r.name}/${encodeURIComponent(r.id)}`;

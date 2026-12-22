@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { checkToken, cleanToken, clearToken, hint, initToken, setToken } from "./api";
 import { LibraryNav, LibraryView } from "./accountui";
 import { DownloadsNav, DownloadsView } from "./dlui";
+import { HomeView } from "./home";
 import { Icon } from "./icons";
 import { MenuProvider } from "./menu";
 import { NowPlaying } from "./nowplaying";
@@ -69,7 +70,7 @@ function Pages() {
   // Each page starts at the top.
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [route.name, route.name === "search" ? route.q : route.name === "downloads" || route.name === "library" ? "" : route.id]);
+  }, [route.name, route.name === "search" ? route.q : "id" in route ? route.id : ""]);
   switch (route.name) {
     case "album":
       return <CollectionView key={route.id} id={route.id} kind="album" />;
@@ -81,8 +82,10 @@ function Pages() {
       return <DownloadsView />;
     case "library":
       return <LibraryView />;
-    default:
+    case "search":
       return <SearchView q={route.q} />;
+    default:
+      return <HomeView />;
   }
 }
 

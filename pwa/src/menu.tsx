@@ -5,6 +5,7 @@ import { api } from "./api";
 import { downloads, tally, useDownloads, useOnline, type GroupInfo } from "./downloads";
 import { Icon, type IconName } from "./icons";
 import { usePlayer } from "./player";
+import { PlaylistPicker } from "./playlistsui";
 import { go } from "./router";
 import type { Link, Thumb, Track } from "./types";
 import { thumb } from "./util";
@@ -19,6 +20,8 @@ export interface MenuTarget {
   artists?: Link[];
   /** An album or playlist: its download is kept as one. */
   group?: GroupInfo;
+  /** Opens on "add to playlist" instead of the menu (with no tracks, on a new playlist). */
+  pick?: boolean;
 }
 
 const MenuCtx = createContext<(t: MenuTarget) => void>(() => {});
@@ -36,6 +39,7 @@ export function MenuProvider({ children }: { children: ReactNode }) {
   const { songs } = useDownloads();
   const [target, setTarget] = useState<MenuTarget | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const say = useCallback((text: string) => {
@@ -43,6 +47,8 @@ export function MenuProvider({ children }: { children: ReactNode }) {
     setToast(text);
     timer.current = setTimeout(() => setToast(null), 2500);
   }, []);
+
+  const open = useCallback((t: MenuTarget) => { setPicking(!!t.pick); setTarget(t); }, []);
 
   // The phone's back button closes the menu instead of leaving the page.
   useEffect(() => {
@@ -69,19 +75,32 @@ export function MenuProvider({ children }: { children: ReactNode }) {
   const signedIn = !!account.snapshot()?.signed_in;
 
   return (
-    <MenuCtx.Provider value={setTarget}>
+    <MenuCtx.Provider value={open}>
       <ToastCtx.Provider value={say}>
         {children}
         {t && (
-          <div className="sheetback" onClick={close}>
+          <div className={picking ? "sheetback top" : "sheetback"} onClick={close}>
             <div className="sheet" role="dialog" aria-label={t.title} onClick={(e) => e.stopPropagation()}>
               <div className="sheethead">
-                <img src={thumb(t.thumbs, 96)} alt="" />
+                {t.thumbs.length > 0 && <img src={thumb(t.thumbs, 96)} alt="" />}
                 <div className="meta">
                   <div className="title">{t.title}</div>
                   <div className="sub">{t.sub}</div>
                 </div>
               </div>
+              {picking ? (
+                <PlaylistPicker
+                  tracks={t.tracks}
+                  onDone={(text) => { say(text); close(); }}
+                  onClose={close}
+                  onMade={(id, title) => {
+                    say(t.tracks.length ? `Agregada a ${title}` : "Playlist creada");
+                    if (t.tracks.length) return close();
+                    setTarget(null);
+                    go({ name: "playlist", id }, true);
+                  }}
+                />
+              ) : (<>
               {action("playNext", "Reproducir a continuación", () => {
                 p.playNext(t.tracks);
                 say(many ? `${t.tracks.length} canciones van a continuación` : "Va a continuación");
@@ -122,6 +141,7 @@ export function MenuProvider({ children }: { children: ReactNode }) {
                 close();
                 api.setLiked(id, true).then(() => say("Agregada a Me gusta"), (e: Error) => say("No se pudo: " + e.message));
               })}
+              {signedIn && online && t.tracks.length > 0 && action("playlist", "Agregar a playlist", () => setPicking(true))}
               {t.album?.id && action("album", "Ir al álbum", () => {
                 setTarget(null);
                 go({ name: "album", id: t.album!.id! }, true);
@@ -131,6 +151,7 @@ export function MenuProvider({ children }: { children: ReactNode }) {
                   <Icon name="person" /> Ir a {a.name}
                 </button>
               ))}
+              </>)}
             </div>
           </div>
         )}

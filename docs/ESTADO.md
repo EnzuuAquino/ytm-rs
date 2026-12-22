@@ -15,6 +15,7 @@ Fork de ytm-rs para escuchar YouTube Music desde el celu (PWA) con un servidor p
 | 7 | Descargas sin conexión | Hecho (PR 6) |
 | 8 | Letras | Hecho (PR 7) |
 | 9 | Login con Google | Hecho (PR 8); pendientes de confirmar en `BLOQUE9.md` |
+| 10 | Playlists e Inicio personal | En curso: programado, falta instalar en la PC y probar (`BLOQUE10.md`) |
 
 ## Cómo correr todo (PC de casa)
 
@@ -27,8 +28,8 @@ Fork de ytm-rs para escuchar YouTube Music desde el celu (PWA) con un servidor p
 
 ## Próximo paso
 
-Confirmar los pendientes del Bloque 9 (corazón, cerrar sesión, reinicio; Premium cuando haya). Después: Bloque 10+
-(audio avanzado, Jam, scrobbling, app Android) según prioridad. La PC queda en la rama `bloque-9-login`: pasarla a `main` antes del próximo bloque.
+Instalar el Bloque 10 en la PC (rama `claude/project-thread-c1wspe`; la PC quedó en `bloque-9-login`), probar con una playlist
+de prueba, y PR con el OK de Enzo. También quedan por confirmar los pendientes del Bloque 9.
 
 ## Al retomar
 
