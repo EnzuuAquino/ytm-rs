@@ -15,8 +15,8 @@ Propuesta aprobada por Enzo el 2026-12-22 ("Los 5 puntos").
 - [x] PWA: interruptor del historial en Biblioteca (apagado por defecto)
 - [x] Pruebas: `cargo test`/`clippy`, `npm test`, build, prueba con servidor simulado
 - [x] Instalar en la PC (2026-12-22, rama local `bloque-10-playlists`)
-- [ ] Enzo: prueba en el celu con una playlist de prueba
-- [ ] PR y merge (con OK de Enzo)
+- [x] Enzo: prueba en el celu con su cuenta (2026-12-22: "todo verde")
+- [x] PR y merge (OK de Enzo 2026-12-22)
 
 ## Cómo se usa
 
@@ -36,4 +36,4 @@ Propuesta aprobada por Enzo el 2026-12-22 ("Los 5 puntos").
 - Historial: `ytm-server/src/plays.rs` avisa a YouTube al empezar la canción y manda los tramos escuchados (10, 20, 30 s y después cada 40 s,
   o lo que diga YouTube). Los saltos no cuentan como escuchado. Las cookies y URLs quedan en la PC.
 - En `ytm-core` se agregó: Inicio en un idioma dado, la lista de playlists donde puede ir una canción y la privacidad de una playlist.
-- Probado en la nube con un servidor simulado (Playwright, Pixel 7). Las llamadas reales a YouTube Music se prueban recién con la cuenta de Enzo.
+- Probado en la nube con un servidor simulado (Playwright, Pixel 7). Después lo probó Enzo con su cuenta.
