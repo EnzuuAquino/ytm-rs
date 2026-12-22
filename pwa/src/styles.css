@@ -199,3 +199,11 @@ main { padding-bottom: calc(var(--bar) + 16px + env(safe-area-inset-bottom)); }
 .plform input:focus, .plform textarea:focus, .plform select:focus { border-color: var(--accent); }
 .switchrow { display: flex; align-items: center; gap: 14px; margin: 26px 0 8px; cursor: pointer; }
 .switchrow input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+
+/* Block 11: sound */
+.soundform { padding: 4px 10px 8px; }
+.soundform h3 { font-size: 15px; font-weight: 400; margin: 20px 0 8px; }
+.soundform .switchrow { margin: 16px 0; }
+.soundform .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.trial { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.trial p { margin: 0 0 8px; }

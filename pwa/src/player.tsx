@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { api } from "./api";
 import { downloads } from "./downloads";
 import * as Q from "./queue";
@@ -6,6 +6,9 @@ import type { Track } from "./types";
 import { names, thumb } from "./util";
 import { account } from "./account";
 import { plays } from "./plays";
+import { eq } from "./eq";
+import { askLoudness, knownLoudness, sound, useSound } from "./sound";
+import { fadeGains, levelGain, mixLength } from "./soundcore";
 
 interface PlayerState {
   queue: Q.Item[];
@@ -72,6 +75,10 @@ function streamQuality(low: boolean): "low" | "max" | undefined {
 const RETRY_WAIT = [1, 3, 6, 12, 20, 30, 30];
 /** Buffering this long (s) with no sound counts as a dropped connection. */
 const STALL_SECS = 20;
+/** The next song starts loading this long (s) before the transition, or the end. */
+const PREPARE_SECS = 30;
+/** Steps of a transition, and of a change of volume (ms). */
+const FADE_STEP = 40;
 /** How often the position is saved while playing (s). */
 const SAVE_EVERY = 5;
 
@@ -102,7 +109,18 @@ function playableAfter(q: Q.Queue): number {
 }
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  const audio = useRef<HTMLAudioElement>(null);
+  // Two elements: one plays the current song, the other loads the next one and, during a
+  // transition, plays the end of the one before. `audio` is always the current song's.
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const decks = useRef<(HTMLAudioElement | null)[]>([null, null]);
+  const deckRefs = useMemo(() => [0, 1].map((i) => (el: HTMLAudioElement | null) => {
+    if (!el && audio.current === decks.current[i]) audio.current = null;
+    decks.current[i] = el;
+    if (el && !audio.current) audio.current = el;
+  }), []);
+  /** New elements when it changes: the only way out of the equalizer. */
+  const [deckSet, setDeckSet] = useState(0);
+  const { level: leveling, eq: eqOn, preset } = useSound();
   // The queue (and where it was) from the last time the app was open.
   const [q, setQ] = useState<Q.Queue>(() => Q.load());
   const [playing, setPlaying] = useState(false);
@@ -145,8 +163,108 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /** Which load is the latest: a downloaded file is read before it plays. */
   const loads = useRef(0);
-  /** The blob URL of the downloaded file playing, freed when another plays. */
-  const fileUrl = useRef<string | null>(null);
+  /** The blob URL of the downloaded file each element has, freed when it takes another. */
+  const fileUrls = useRef(new Map<HTMLAudioElement, string>());
+  /** The next song, loading in the other element. */
+  const prepared = useRef<{ key: number; el: HTMLAudioElement; ok: boolean } | null>(null);
+  /** The song going out in a transition `secs` long. */
+  const tail = useRef<{ el: HTMLAudioElement; secs: number } | null>(null);
+  /** The place the queue is moving to with a transition, and its length. */
+  const mixing = useRef<{ key: number; secs: number } | null>(null);
+  /** Each element's leveled volume. */
+  const levels = useRef(new Map<HTMLAudioElement, number>());
+  const fader = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const setSrc = (el: HTMLAudioElement, src: string | null) => {
+    const old = fileUrls.current.get(el);
+    if (old && old !== src) { URL.revokeObjectURL(old); fileUrls.current.delete(el); }
+    if (src === null) {
+      if (el.hasAttribute("src")) { el.pause(); el.removeAttribute("src"); el.load(); }
+      return;
+    }
+    if (src.startsWith("blob:")) fileUrls.current.set(el, src);
+    el.src = src;
+  };
+
+  /** Sets both volumes for where the transition is: it goes by the new song's own time, so
+   * it waits while that one buffers. Changes of level go in small steps. */
+  const setVolumes = () => {
+    const a = audio.current;
+    const t = tail.current;
+    if (t && (t.el.ended || !a || a.currentTime >= t.secs)) {
+      setSrc(t.el, null);
+      // Ended early (the new one buffering): the new one still comes in from where it is.
+      tail.current = null;
+    }
+    const secs = fadeIn.current;
+    const g = a && secs > 0 && a.currentTime < secs ? fadeGains(a.currentTime / secs) : { in: 1, out: 0 };
+    if (g.in === 1) fadeIn.current = 0;
+    let moving = fadeIn.current > 0;
+    if (a) {
+      const want = levels.current.get(a) ?? 1;
+      const now = shown.current.get(a) ?? want;
+      const step = Math.abs(want - now) < 0.02 ? want : now + (want - now) * 0.15;
+      if (step !== want) moving = true;
+      shown.current.set(a, step);
+      a.volume = step * g.in;
+    }
+    if (tail.current) tail.current.el.volume = (levels.current.get(tail.current.el) ?? 1) * g.out;
+    if (!moving && !tail.current && fader.current) { clearInterval(fader.current); fader.current = null; }
+    else if ((moving || tail.current) && !fader.current) fader.current = setInterval(() => setVolumesRef.current(), FADE_STEP);
+  };
+  /** Seconds the current song takes to come in; 0 once it's in. */
+  const fadeIn = useRef(0);
+  /** The level each element sounds at now, on its way to `levels`. */
+  const shown = useRef(new Map<HTMLAudioElement, number>());
+  const setVolumesRef = useRef(setVolumes);
+  setVolumesRef.current = setVolumes;
+
+  /** Cuts a transition short: only the current song, at its volume. */
+  const endMix = () => {
+    mixing.current = null;
+    if (tail.current) setSrc(tail.current.el, null);
+    tail.current = null;
+    fadeIn.current = 0;
+    setVolumesRef.current();
+  };
+
+  const dropPrepared = () => {
+    if (prepared.current) setSrc(prepared.current.el, null);
+    prepared.current = null;
+  };
+
+  /** Gives `el` the volume of the song `id`: at once if known, else when the server says. */
+  const levelFor = (el: HTMLAudioElement, id: string) => {
+    songOf.current.set(el, id);
+    const known = knownLoudness(id);
+    const want = sound.get().level ? levelGain(known) : 1;
+    levels.current.set(el, want);
+    shown.current.set(el, want);
+    if (known !== undefined || !sound.get().level) return;
+    void askLoudness(id, streamQuality(lowRef.current)).then((db) => {
+      if (songOf.current.get(el) !== id || !sound.get().level) return;
+      levels.current.set(el, levelGain(db));
+      setVolumesRef.current();
+    });
+  };
+  const songOf = useRef(new Map<HTMLAudioElement, string>());
+
+  /** Loads the place `it` in the other element, to go on with it without a wait. */
+  const prepare = (it: Q.Item) => {
+    const el = decks.current.find((d) => d && d !== audio.current);
+    if (!el || tail.current) return;
+    dropPrepared();
+    const p = { key: it.key, el, ok: true };
+    prepared.current = p;
+    const id = it.track.id;
+    levelFor(el, id);
+    const start = (src: string) => { setSrc(el, src); el.load(); };
+    if (!downloads.isDone(id)) return start(api.audioUrl(id, streamQuality(lowRef.current)));
+    void downloads.blob(id).then((b) => {
+      if (prepared.current !== p) return;
+      start(b ? URL.createObjectURL(b) : api.audioUrl(id, streamQuality(lowRef.current)));
+    });
+  };
 
   /** (Re)loads the current song at `at` seconds, playing unless `paused`: from the phone
    * if it's downloaded, else from the server. */
@@ -154,11 +272,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const a = audio.current;
     if (!a) return;
     cancelRetry();
+    endMix();
+    levelFor(a, id);
+    setVolumesRef.current();
     const n = ++loads.current;
     const start = (src: string) => {
-      if (fileUrl.current && fileUrl.current !== src) URL.revokeObjectURL(fileUrl.current);
-      fileUrl.current = src.startsWith("blob:") ? src : null;
-      a.src = src;
+      setSrc(a, src);
       // Before the metadata arrives this sets where it starts.
       if (at > 0) a.currentTime = at;
       if (paused) return;
@@ -174,7 +293,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
       start(b ? URL.createObjectURL(b) : api.audioUrl(id, streamQuality(lowRef.current)));
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** Goes on with the prepared song: over the end of this one for `secs`, or right away. */
+  const swap = (secs: number) => {
+    const old = audio.current;
+    const el = prepared.current?.el;
+    if (!old || !el) return;
+    cancelRetry();
+    // A downloaded file still being read for the other song no longer matters.
+    loads.current++;
+    endMix();
+    prepared.current = null;
+    audio.current = el;
+    if (secs > 0) {
+      tail.current = { el: old, secs };
+      fadeIn.current = secs;
+    } else {
+      setSrc(old, null);
+    }
+    setVolumesRef.current();
+    setLoading(el.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
+    el.play().catch((e: Error) => {
+      if (e.name !== "AbortError" && e.name !== "NotSupportedError") setError("No se pudo reproducir: " + e.message);
+    });
+  };
 
   const savePos = useCallback((at: number) => {
     const it = Q.current(qRef.current);
@@ -193,8 +337,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const opening = item !== null && item.key === openedKey.current;
     if (!opening) openedKey.current = null;
     const saved = restorePos.current;
+    const mix = mixing.current?.key === item?.key ? mixing.current?.secs ?? 0 : 0;
+    mixing.current = null;
     if (!a || !current || !item) {
-      if (a && !current) { cancelRetry(); a.removeAttribute("src"); a.load(); }
+      if (a && !current) { cancelRetry(); endMix(); dropPrepared(); loads.current++; setSrc(a, null); }
       return;
     }
     setError(null);
@@ -209,7 +355,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setLoading(true);
       setTime({ time: 0, duration: current.duration ?? 0 });
       resumeAt.current = 0;
-      load(current.id, 0);
+      const p = prepared.current;
+      if (p && p.key === item.key && p.ok && p.el.readyState >= HTMLMediaElement.HAVE_METADATA) {
+        swap(mix);
+        onTime();
+        position();
+      } else {
+        dropPrepared();
+        load(current.id, 0);
+      }
       savePos(0);
     }
     if (ms) {
@@ -260,6 +414,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(LOW_KEY, on ? "1" : "0");
     setLowDataState(on);
     lowRef.current = on;
+    dropPrepared();
     // The song playing switches too, from where it is.
     const a = audio.current;
     if (a && current && a.src) {
@@ -281,6 +436,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setLoading(true);
       load(current.id, 0);
     } else {
+      endMix();
       a.currentTime = 0;
       a.play().catch(() => {});
     }
@@ -299,11 +455,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const prev = useCallback(() => {
     const a = audio.current;
     if (a && a.currentTime > 3) {
+      endMix();
       a.currentTime = 0;
       return;
     }
     const i = Q.before(qRef.current);
     if (i < 0) {
+      endMix();
       if (a?.src) a.currentTime = 0;
       return;
     }
@@ -314,6 +472,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const a = audio.current;
     if (!a || !isFinite(secs)) return;
     const at = Math.max(0, secs);
+    endMix();
     if (a.src) a.currentTime = at;
     else {
       // Not loaded yet: play will start there.
@@ -375,8 +534,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  /** Near the end: loads the next song, and starts the transition when it's time. */
+  const lookAhead = (a: HTMLAudioElement) => {
+    const cur = qRef.current;
+    if (!current || a.paused || !isFinite(a.duration) || mixing.current || cur.repeat === "one") return;
+    const left = a.duration - a.currentTime;
+    if (left > PREPARE_SECS + sound.get().mix) return;
+    const i = playableAfter(cur);
+    const it = cur.items[i];
+    if (!it || i === cur.index) return dropPrepared();
+    if (prepared.current?.key !== it.key) prepare(it);
+    const p = prepared.current;
+    const secs = mixLength(sound.get().mix, current, a.duration, it.track, cur.repeat);
+    if (!p?.ok || left > secs || left < 1 || p.el.readyState < HTMLMediaElement.HAVE_METADATA) return;
+    mixing.current = { key: it.key, secs: Math.min(secs, left) };
+    goTo(i);
+  };
+
   const onTime = () => {
     const a = audio.current;
+    if (a) lookAhead(a);
     if (a && !a.paused) plays.tick(a.currentTime);
     if (a && a.currentTime > 0) resumeAt.current = a.currentTime;
     if (a && !a.paused && Date.now() - savedAt.current > SAVE_EVERY * 1000) savePos(a.currentTime);
@@ -429,7 +606,60 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // No try left waiting once the page goes away.
-  useEffect(() => cancelRetry, []);
+  useEffect(() => () => { cancelRetry(); if (fader.current) clearInterval(fader.current); fader.current = null; }, []);
+
+  // The leveling switch, for the songs already loaded.
+  useEffect(() => {
+    for (const el of decks.current) {
+      const id = el && songOf.current.get(el);
+      if (!el || !id) continue;
+      if (!leveling) { levels.current.set(el, 1); continue; }
+      void askLoudness(id, streamQuality(lowRef.current)).then((db) => {
+        if (songOf.current.get(el) !== id || !sound.get().level) return;
+        levels.current.set(el, levelGain(db));
+        setVolumesRef.current();
+      });
+    }
+    setVolumesRef.current();
+  }, [leveling]);
+
+  // The equalizer: on, both elements go through it; off, new ones that never did.
+  const throughEq = useRef(false);
+  /** What to go on with in the new elements. */
+  const goOn = useRef<{ id: string; at: number; paused: boolean } | null>(null);
+  useEffect(() => {
+    if (!eqOn) {
+      if (!throughEq.current) return;
+      throughEq.current = false;
+      const a = audio.current;
+      goOn.current = a?.src && current ? { id: current.id, at: a.currentTime || resumeAt.current, paused: a.paused && !pending.current } : null;
+      endMix();
+      dropPrepared();
+      cancelRetry();
+      loads.current++;
+      if (a) setSrc(a, null);
+      eq.release();
+      setDeckSet((n) => n + 1);
+      return;
+    }
+    // Opened with it on: it starts with the first tap on play (see onPlay).
+    if (audio.current?.src) attachEq();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eqOn]);
+  useEffect(() => {
+    const g = goOn.current;
+    goOn.current = null;
+    if (g) load(g.id, g.at, g.paused);
+  }, [deckSet, load]);
+  const attachEq = () => {
+    throughEq.current = true;
+    eq.attach(decks.current.filter((d) => d !== null), () => !!audio.current && !audio.current.paused && audio.current.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA);
+    eq.setPreset(sound.get().preset);
+  };
+  useEffect(() => eq.setPreset(preset), [preset]);
+
+  /** Events of the current song's element only: the other one's are not the player's. */
+  const mine = (f: () => void) => (e: SyntheticEvent<HTMLAudioElement>) => { if (e.currentTarget === audio.current) f(); };
 
   const hasNext = playableAfter(q) >= 0;
   const value = useMemo<PlayerState>(
@@ -447,35 +677,42 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     <PlayerCtx.Provider value={value}>
       <TimeCtx.Provider value={time}>
         {children}
-        <audio
-          ref={audio}
-          preload="auto"
-          onPlay={() => { setPlaying(true); if (ms) ms.playbackState = "playing"; position(); }}
-          onPause={() => {
-            cancelStall(); setPlaying(false); if (ms) ms.playbackState = "paused"; position();
-            const a = audio.current;
-            if (a && !a.ended) savePos(a.currentTime);
-          }}
-          onWaiting={onWaiting}
-          onPlaying={() => { if (item && audio.current) plays.begin(item.key, item.track.id, audio.current.currentTime); cancelStall(); setLoading(false); tries.current = 0; setError(null); position(); }}
-          onCanPlay={() => setLoading(false)}
-          onLoadedMetadata={() => { onTime(); position(); }}
-          onDurationChange={() => { onTime(); position(); }}
-          onSeeked={() => { onTime(); position(); }}
-          onTimeUpdate={onTime}
-          onEnded={() => {
-            plays.end();
-            const cur = qRef.current;
-            if (cur.repeat === "one") return again();
-            const i = playableAfter(cur);
-            if (i >= 0) return goTo(i);
-            // End of the queue: next time it starts this song from the beginning.
-            setPlaying(false);
-            resumeAt.current = 0;
-            savePos(0);
-          }}
-          onError={onError}
-        />
+        {deckRefs.map((ref, n) => (
+          <audio
+            key={`${deckSet}:${n}`}
+            ref={ref}
+            preload="auto"
+            onPlay={mine(() => { if (eqOn) attachEq(); setPlaying(true); if (ms) ms.playbackState = "playing"; position(); })}
+            onPause={mine(() => {
+              endMix(); cancelStall(); setPlaying(false); if (ms) ms.playbackState = "paused"; position();
+              const a = audio.current;
+              if (a && !a.ended) savePos(a.currentTime);
+            })}
+            onWaiting={mine(onWaiting)}
+            onPlaying={mine(() => { if (item && audio.current) plays.begin(item.key, item.track.id, audio.current.currentTime); cancelStall(); setLoading(false); tries.current = 0; setError(null); position(); })}
+            onCanPlay={mine(() => setLoading(false))}
+            onLoadedMetadata={mine(() => { onTime(); position(); })}
+            onDurationChange={mine(() => { onTime(); position(); })}
+            onSeeked={mine(() => { onTime(); position(); })}
+            onTimeUpdate={mine(onTime)}
+            onEnded={mine(() => {
+              plays.end();
+              const cur = qRef.current;
+              if (cur.repeat === "one") return again();
+              const i = playableAfter(cur);
+              if (i >= 0) return goTo(i);
+              // End of the queue: next time it starts this song from the beginning.
+              setPlaying(false);
+              resumeAt.current = 0;
+              savePos(0);
+            })}
+            onError={(e) => {
+              if (e.currentTarget === audio.current) onError();
+              // The next song didn't load: it's tried again as usual when its turn comes.
+              else if (prepared.current?.el === e.currentTarget) prepared.current.ok = false;
+            }}
+          />
+        ))}
       </TimeCtx.Provider>
     </PlayerCtx.Provider>
   );

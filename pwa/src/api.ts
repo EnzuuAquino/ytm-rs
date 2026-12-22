@@ -117,6 +117,8 @@ export const api = {
   playStarted: (song: string) => post<Schedule>("/api/plays/" + enc(song)),
   /** Sent even while the app closes. */
   playHeard: (play: string, h: Heard) => post(`/api/plays/${enc(play)}/time`, h, true),
+  /** What the server knows of a song's stream; `loudness_db`: over YouTube's target. */
+  resolve: (videoId: string, quality?: string) => get<{ loudness_db: number | null }>("/api/resolve/" + enc(videoId) + (quality ? "?quality=" + quality : "")),
   /**
    * For `<audio src>`: a media element can't send headers, so the token goes in the URL.
    * `low`: the small stream, for mobile data; `max`: Premium's, when the account has it.

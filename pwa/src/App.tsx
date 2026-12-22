@@ -7,6 +7,7 @@ import { Icon } from "./icons";
 import { MenuProvider } from "./menu";
 import { NowPlaying } from "./nowplaying";
 import { PlayerProvider, usePlayer } from "./player";
+import { SoundProvider } from "./soundui";
 import { useRoute } from "./router";
 import { ArtistView, CollectionView, SearchView } from "./views";
 
@@ -104,6 +105,7 @@ export default function App() {
   return (
     <PlayerProvider>
       <MenuProvider>
+      <SoundProvider>
         <nav className="top">
           <button className="icon" onClick={() => history.back()} aria-label="Atrás"><Icon name="back" size={28} /></button>
           <a className="brand" href="#/">YTML</a>
@@ -117,6 +119,7 @@ export default function App() {
           <Pages />
         </main>
         <NowPlaying />
+      </SoundProvider>
       </MenuProvider>
     </PlayerProvider>
   );

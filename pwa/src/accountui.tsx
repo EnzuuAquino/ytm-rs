@@ -7,6 +7,7 @@ import { useOnline } from "./downloads";
 import { Icon } from "./icons";
 import { useMenu, useToast } from "./menu";
 import { setReportPlays, useReportPlays } from "./plays";
+import { SoundRow } from "./soundui";
 import { href } from "./router";
 import type { Account } from "./types";
 
@@ -156,6 +157,7 @@ export function LibraryView() {
       ) : (
         <SignIn a={a} />
       )}
+      <SoundRow />
     </div>
   );
 }

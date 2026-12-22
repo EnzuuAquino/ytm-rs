@@ -9,6 +9,7 @@ import { Icon } from "./icons";
 import { LikeButton } from "./accountui";
 import { useMenu } from "./menu";
 import { LyricsPanel } from "./lyricsui";
+import { useSoundSheet } from "./soundui";
 import { useDragSort } from "./sort";
 import { duration, thumb } from "./util";
 
@@ -104,6 +105,7 @@ export function NowPlaying() {
   const p = usePlayer();
   const [open, setOpen] = useState(false);
   const menu = useMenu();
+  const showSound = useSoundSheet();
   const signedIn = !!useAccount()?.signed_in;
   const online = useOnline();
   const [showLyrics, setShowLyrics] = useState(() => localStorage.getItem(LYRICS_KEY) === "1");
@@ -155,6 +157,7 @@ export function NowPlaying() {
         <button className="icon" onClick={close} aria-label="Cerrar"><Icon name="down" size={30} /></button>
         <span className="small">{p.index + 1} de {p.queue.length}</span>
         <span className="headright">
+        <button className="icon mode" onClick={showSound} aria-label="Sonido"><Icon name="tune" /></button>
         {signedIn && online && (
           <button className="icon mode" onClick={() => menu({ ...songTarget(t), pick: true })} aria-label="Agregar a playlist"><Icon name="playlist" /></button>
         )}

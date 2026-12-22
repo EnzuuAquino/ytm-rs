@@ -4,7 +4,7 @@
 // promise to keep downloading in the background.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { authHeader } from "./api";
+import { api, ApiError, authHeader } from "./api";
 import { CHUNK, contentRange, coverKey, isQuality, nextRange, PIECE_WAIT, type Quality } from "./dlcore";
 import { hasLyrics, keepLyrics, lyricsFor } from "./lyrics";
 import * as S from "./store";
@@ -24,6 +24,8 @@ export interface Song {
   size: number | null;
   mime: string | null;
   error?: string;
+  /** dB over YouTube's loudness target; `null`: YouTube doesn't say; missing: not asked yet. */
+  loudness?: number | null;
   /** When it was asked for (ms), to download in order. */
   added: number;
 }
@@ -48,6 +50,10 @@ const QUALITY_KEY = "ytml.dlQuality";
 const AT_ONCE = 2;
 /** The cover size kept: the big player's. */
 const COVER_PX = 544;
+
+/** Between one downloaded song's loudness and the next (ms): each may take the server a
+ * request to YouTube. */
+const LOUDNESS_EVERY = 4000;
 
 const partKey = (id: string, n: number) => `${id}:${String(n).padStart(6, "0")}`;
 
@@ -99,10 +105,38 @@ class Downloads {
       console.warn("downloads:", e);
     }
     this.changed();
-    window.addEventListener("online", () => { this.full = false; this.pump(); void this.backfillLyrics(); });
+    window.addEventListener("online", () => { this.full = false; this.pump(); void this.backfillLyrics(); void this.backfillLoudness(); });
     this.pump();
     void this.backfillLyrics();
+    void this.backfillLoudness();
   }
+
+  /** How loud each downloaded song is, for the volume leveling (downloaded before Block 11,
+   * or offline when they finished). Slowly; it stops without a connection, and a song
+   * that fails waits until the app opens again. */
+  private async backfillLoudness() {
+    if (this.leveling) return;
+    this.leveling = true;
+    try {
+      for (;;) {
+        const s = [...this.songs.values()].find((s) => s.state === "done" && s.loudness === undefined && !this.unleveled.has(s.id));
+        if (!s || !navigator.onLine) break;
+        try {
+          const { loudness_db } = await api.resolve(s.id, s.quality);
+          const now = this.songs.get(s.id);
+          if (now?.state === "done") await this.save({ ...now, loudness: loudness_db });
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.status === 0 || e.status === 401) break;
+          this.unleveled.add(s.id);
+        }
+        await new Promise((r) => setTimeout(r, LOUDNESS_EVERY));
+      }
+    } finally {
+      this.leveling = false;
+    }
+  }
+  private leveling = false;
+  private unleveled = new Set<string>();
 
   /** Lyrics for downloaded songs that don't have them kept yet (downloaded before Block 8,
    * or offline when they finished): one at a time, only with a connection. */
@@ -320,6 +354,7 @@ class Downloads {
       this.changed();
       // Its lyrics too, to read them with no connection.
       keepLyrics(fin.track);
+      void this.backfillLoudness();
     } catch (e) {
       if (e instanceof Stopped || signal.aborted || !this.songs.has(id)) return;
       const cur = this.songs.get(id) ?? s;
