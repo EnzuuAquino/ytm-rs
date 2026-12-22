@@ -14,7 +14,7 @@ Propuesta aprobada por Enzo el 2026-12-22 ("Los 5 puntos").
 - [x] PWA: Inicio personal con filtros y más filas al bajar; buscador arriba
 - [x] PWA: interruptor del historial en Biblioteca (apagado por defecto)
 - [x] Pruebas: `cargo test`/`clippy`, `npm test`, build, prueba con servidor simulado
-- [ ] Instalar en la PC (pasar a `main`, después a la rama del bloque)
+- [x] Instalar en la PC (2026-12-22, rama local `bloque-10-playlists`)
 - [ ] Enzo: prueba en el celu con una playlist de prueba
 - [ ] PR y merge (con OK de Enzo)
 
