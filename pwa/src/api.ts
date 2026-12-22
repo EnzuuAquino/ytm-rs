@@ -1,4 +1,4 @@
-import type { Artist, Collection, SearchResult } from "./types";
+import type { Account, Artist, Collection, Library, SearchResult, Track } from "./types";
 
 const KEY = "ytml.token";
 
@@ -63,9 +63,19 @@ export class ApiError extends Error {
 }
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return send<T>(path, { signal });
+}
+
+async function post<T>(path: string, body?: unknown): Promise<T> {
+  return send<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), json: body !== undefined });
+}
+
+async function send<T>(path: string, o: { method?: string; body?: string; json?: boolean; signal?: AbortSignal }): Promise<T> {
   let r: Response;
   try {
-    r = await fetch(path, { headers: { Authorization: "Bearer " + token() }, signal });
+    const headers: Record<string, string> = { Authorization: "Bearer " + token() };
+    if (o.json) headers["Content-Type"] = "application/json";
+    r = await fetch(path, { method: o.method, headers, body: o.body, signal: o.signal, cache: "no-store" });
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
     throw new ApiError(0, "No hay conexión con el servidor");
@@ -85,9 +95,16 @@ export const api = {
   album: (id: string, signal?: AbortSignal) => get<Collection>("/api/album/" + enc(id), signal),
   playlist: (id: string, signal?: AbortSignal) => get<Collection>("/api/playlist/" + enc(id), signal),
   artist: (id: string, signal?: AbortSignal) => get<Artist>("/api/artist/" + enc(id), signal),
+  account: () => get<Account>("/api/account"),
+  login: () => post<Account>("/api/account/login"),
+  logout: () => post<Account>("/api/account/logout"),
+  library: (signal?: AbortSignal) => get<Library>("/api/library", signal),
+  history: (signal?: AbortSignal) => get<Track[]>("/api/history", signal),
+  liked: (id: string, signal?: AbortSignal) => get<{ liked: boolean }>("/api/like/" + enc(id), signal),
+  setLiked: (id: string, like: boolean) => post<{ liked: boolean }>("/api/like/" + enc(id), { like }),
   /**
    * For `<audio src>`: a media element can't send headers, so the token goes in the URL.
-   * `low`: the small stream, for mobile data.
+   * `low`: the small stream, for mobile data; `max`: Premium's, when the account has it.
    */
-  audioUrl: (videoId: string, low = false) => "/api/audio/" + enc(videoId) + "?token=" + enc(token()) + (low ? "&quality=low" : ""),
+  audioUrl: (videoId: string, quality?: "low" | "max") => "/api/audio/" + enc(videoId) + "?token=" + enc(token()) + (quality ? "&quality=" + quality : ""),
 };

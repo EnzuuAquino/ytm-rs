@@ -1,9 +1,11 @@
-//! ytm-server: YouTube Music's search, pages and songs' audio over HTTP, signed out, for a
-//! browser on this computer. Every `/api/` request needs the token printed at start.
+//! ytm-server: YouTube Music's search, pages and songs' audio over HTTP for a browser on
+//! this computer or the phone app; signed out, or with the Google account signed in here
+//! (see `account`). Every `/api/` request needs the token printed at start.
 //!
 //! `YTM_SERVER_ADDR` (default 127.0.0.1:8787) is where it listens; `YTM_SERVER_DATA` its
 //! data directory (default: the system's, under "ytm-server"; never the app's).
 
+mod account;
 mod audio;
 mod auth;
 mod dto;
@@ -37,6 +39,7 @@ pub(crate) struct App {
     api: Arc<Api>,
     streams: Arc<audio::Streams>,
     lyrics: Arc<ytm_core::lyrics::Client>,
+    account: Arc<account::Account>,
     token: String,
     /// The built phone app's files.
     pwa: PathBuf,
@@ -45,7 +48,7 @@ pub(crate) struct App {
 pub(crate) type Shared = Arc<App>;
 
 /// An error answered as `{"error": "..."}`.
-pub(crate) struct Error(StatusCode, String);
+pub(crate) struct Error(pub(crate) StatusCode, pub(crate) String);
 
 impl Error {
     pub(crate) fn bad(msg: impl Into<String>) -> Self {
@@ -187,13 +190,15 @@ async fn playlist(State(app): State<Shared>, Path(id): Path<String>) -> Result<i
     check_id(&id)?;
     // A browse id ("VL…") names the same playlist.
     let id = id.strip_prefix("VL").filter(|s| !s.is_empty()).unwrap_or(&id);
-    let p = ytm::playlist(&app.api, id, false, Some(PLAYLIST_LIMIT)).await.map_err(Error::upstream)?;
+    // Signed in, the account's own playlists (private ones, Liked Music "LM") open too.
+    let p = ytm::playlist(&app.api, id, app.api.account().is_some(), Some(PLAYLIST_LIMIT)).await.map_err(Error::upstream)?;
     Ok((no_store(), Json(dto::CollectionDto::from(p))))
 }
 
 #[derive(Deserialize)]
 struct AudioQuery {
-    /// `low`: the small stream, for mobile data; `normal`: AAC at 128 kbps; else the best.
+    /// `low`: the small stream, for mobile data; `normal`: AAC at 128 kbps; `max`: Premium's
+    /// (about 256 kbps) when the account has it; else the best signed out.
     quality: Option<String>,
 }
 
@@ -253,6 +258,12 @@ fn router(app: Shared) -> Router {
         .route("/audio/{id}", get(audio))
         .route("/thumb", get(thumb::get))
         .route("/lyrics/{id}", post(lyrics::get))
+        .route("/account", get(account::get))
+        .route("/account/login", post(account::login))
+        .route("/account/logout", post(account::logout))
+        .route("/library", get(account::library))
+        .route("/history", get(account::history))
+        .route("/like/{id}", get(account::get_like).post(account::set_like))
         .fallback(|| async { Error(StatusCode::NOT_FOUND, "no such endpoint".into()) })
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()
@@ -278,7 +289,13 @@ async fn main() -> anyhow::Result<()> {
     let api = Arc::new(Api::new(&dir));
     let pwa = pwa::dir();
     let lyrics = Arc::new(ytm_core::lyrics::Client::new(ytm_core::proxy::http(), &dir, None));
-    let app = Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, lyrics, token, pwa });
+    let account = Arc::new(account::Account::new(&dir));
+    let streams = Arc::new(audio::Streams::new(api.clone(), account.clone()));
+    let app = Arc::new(App { streams, api, lyrics, account, token, pwa });
+    if app.api.account().is_some() {
+        log::info!("signed in to Google (session kept from before)");
+    }
+    account::keep_signed_in(app.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     log::info!("data in {}", dir.display());
     log::info!("listening on http://{addr}");
@@ -317,6 +334,7 @@ mod tests {
         assert_eq!(Quality::from_query(Some("low")), Quality::Low);
         assert_eq!(Quality::from_query(Some("high")), Quality::High);
         assert_eq!(Quality::from_query(Some("normal")), Quality::Normal);
+        assert_eq!(Quality::from_query(Some("max")), Quality::Max);
         assert_eq!(Quality::from_query(Some("LOW")), Quality::High);
         assert_eq!(Quality::from_query(None), Quality::High);
     }
@@ -327,7 +345,8 @@ mod tests {
         let dir = std::env::temp_dir().join("ytm-server-router-test");
         let api = Arc::new(Api::new(&dir));
         let lyrics = Arc::new(ytm_core::lyrics::Client::new(reqwest::Client::new(), &dir, None));
-        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone())), api, lyrics, token: T.to_owned(), pwa }))
+        let account = Arc::new(account::Account::new(&dir));
+        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone(), account.clone())), api, lyrics, account, token: T.to_owned(), pwa }))
     }
 
     fn app() -> Router {
@@ -375,7 +394,7 @@ mod tests {
     #[tokio::test]
     async fn api_needs_the_token() {
         assert_eq!(status("/api/ping", Some(T)).await, StatusCode::OK);
-        for uri in ["/api/ping", "/api/search?q=x", "/api/resolve/dQw4w9WgXcQ", "/api/audio/dQw4w9WgXcQ", "/api/album/x", "/api/artist/x", "/api/playlist/x"] {
+        for uri in ["/api/account", "/api/library", "/api/history", "/api/like/dQw4w9WgXcQ", "/api/ping", "/api/search?q=x", "/api/resolve/dQw4w9WgXcQ", "/api/audio/dQw4w9WgXcQ", "/api/album/x", "/api/artist/x", "/api/playlist/x"] {
             assert_eq!(status(uri, None).await, StatusCode::UNAUTHORIZED, "{uri}");
             assert_eq!(status(uri, Some("wrong")).await, StatusCode::UNAUTHORIZED, "{uri}");
             assert_eq!(status(&format!("{uri}{}token=nope", if uri.contains('?') { '&' } else { '?' }), None).await, StatusCode::UNAUTHORIZED, "{uri}");
@@ -390,5 +409,14 @@ mod tests {
         assert_eq!(status("/api/resolve/short", Some(T)).await, StatusCode::BAD_REQUEST);
         assert_eq!(status(&format!("/api/audio/bad%21id%21%21%21?token={T}"), None).await, StatusCode::BAD_REQUEST);
         assert_eq!(status("/api/album/a.b", Some(T)).await, StatusCode::BAD_REQUEST);
+        assert_eq!(status("/api/like/short", Some(T)).await, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn signed_out_library_says_so() {
+        // The test data folder has no session: answered without the network.
+        assert_eq!(status("/api/library", Some(T)).await, StatusCode::CONFLICT);
+        assert_eq!(status("/api/history", Some(T)).await, StatusCode::CONFLICT);
+        assert_eq!(status("/api/like/dQw4w9WgXcQ", Some(T)).await, StatusCode::CONFLICT);
     }
 }

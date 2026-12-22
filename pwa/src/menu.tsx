@@ -1,6 +1,8 @@
 // The ⋮ menu of a song or an album: a sheet from the bottom, plus a short notice after an action.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { downloads, tally, useDownloads, type GroupInfo } from "./downloads";
+import { account } from "./account";
+import { api } from "./api";
+import { downloads, tally, useDownloads, useOnline, type GroupInfo } from "./downloads";
 import { Icon, type IconName } from "./icons";
 import { usePlayer } from "./player";
 import { go } from "./router";
@@ -63,6 +65,8 @@ export function MenuProvider({ children }: { children: ReactNode }) {
     </button>
   );
   const artists = (t?.artists ?? []).filter((a) => a.id?.startsWith("UC"));
+  const online = useOnline();
+  const signedIn = !!account.snapshot()?.signed_in;
 
   return (
     <MenuCtx.Provider value={setTarget}>
@@ -113,6 +117,11 @@ export function MenuProvider({ children }: { children: ReactNode }) {
                   </>
                 );
               })()}
+              {!many && signedIn && online && t.tracks.length === 1 && action("heartLine", "Agregar a Me gusta", () => {
+                const id = t.tracks[0].id;
+                close();
+                api.setLiked(id, true).then(() => say("Agregada a Me gusta"), (e: Error) => say("No se pudo: " + e.message));
+              })}
               {t.album?.id && action("album", "Ir al álbum", () => {
                 setTarget(null);
                 go({ name: "album", id: t.album!.id! }, true);

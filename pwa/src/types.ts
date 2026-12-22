@@ -44,6 +44,19 @@ export interface Collection {
   tracks: Track[];
 }
 
+/** The Google account signed in on the PC (see ytm-server/src/account.rs). */
+export interface Account {
+  signed_in: boolean;
+  name: string | null;
+  photo: string | null;
+  premium: boolean;
+  /** Where a sign-in stands: the window open on the PC, failed, or Google signed it out. */
+  login: "idle" | "waiting" | "failed" | "expired";
+  error: string | null;
+}
+
+export interface Library { playlists: Card[]; albums: Card[]; artists: Card[] }
+
 export interface Artist {
   id: string;
   name: string;

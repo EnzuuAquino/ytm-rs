@@ -161,3 +161,19 @@ main { padding-bottom: calc(var(--bar) + 16px + env(safe-area-inset-bottom)); }
 .play.ghost.on { border-color: var(--accent); color: var(--accent); }
 .downloads h1 { margin-top: 10px; }
 .downloads .actions { margin: 8px 0; }
+
+/* Block 9: account and library */
+.signin { margin-top: 8px; }
+.signin .play { margin-top: 8px; }
+.spinner.inline { display: inline-block; width: 14px; height: 14px; margin: 0 6px -2px 0; border-width: 2px; }
+.who { display: flex; align-items: center; gap: 12px; margin: 8px 0 16px; }
+.who img, .who .nophoto { width: 52px; height: 52px; border-radius: 50%; flex: none; object-fit: cover; background: var(--panel); display: flex; align-items: center; justify-content: center; color: var(--dim); }
+.who .meta { flex: 1; min-width: 0; }
+.who .title { font-weight: 600; }
+.who .sub { color: var(--dim); font-size: 13px; }
+.likedrow { display: flex; align-items: center; gap: 12px; padding: 8px 0; text-decoration: none; color: inherit; }
+.likedicon { width: 56px; height: 56px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, var(--accent), #e040fb); }
+.likedrow .title { font-weight: 600; }
+.likedrow .sub { color: var(--dim); font-size: 13px; }
+.icon.like.on::after { display: none; }
+.headright { display: flex; align-items: center; }
