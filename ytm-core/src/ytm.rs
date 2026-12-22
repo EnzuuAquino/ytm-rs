@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::pages::{ArtistPage, ArtistReleaseLoad, ArtistReleasePage, ArtistReleaseShelf, ArtistReleaseSource, Collection};
+use crate::locale::Locale;
 use crate::model::{Card, Chip, Link, Shelf, ShelfKind, Target, Thumb, Track};
 use crate::ytmapi::Api;
 
@@ -17,11 +18,21 @@ pub struct HomePage {
 }
 
 pub async fn home(api: &Api, params: Option<&str>, auth: bool) -> anyhow::Result<HomePage> {
-    let mut body = json!({ "browseId": "FEmusic_home" });
+    home_in(api, params, auth, api.locale()).await
+}
+
+/// [`home`] with its titles in `locale`'s language, whatever the rest is asked for in.
+pub async fn home_in(api: &Api, params: Option<&str>, auth: bool, locale: Locale) -> anyhow::Result<HomePage> {
+    let mut body = in_locale(json!({ "browseId": "FEmusic_home" }), locale);
     if let Some(p) = params {
         body["params"] = json!(p);
     }
     Ok(parse_home(&api.call("browse", body, auth).await?))
+}
+
+fn in_locale(mut body: Value, locale: Locale) -> Value {
+    body["context"] = json!({ "client": { "hl": locale.hl, "gl": locale.gl } });
+    body
 }
 
 /// Whether podcasts are shown (Settings › Playback › Show podcasts). Off, the app is as
@@ -71,7 +82,12 @@ fn podcasts_chip(c: &Value) -> bool {
 }
 
 pub async fn home_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<HomePage> {
-    let v = api.call("browse", json!({ "continuation": token }), auth).await?;
+    home_more_in(api, token, auth, api.locale()).await
+}
+
+/// [`home_more`] in `locale`'s language, as the first page was.
+pub async fn home_more_in(api: &Api, token: &str, auth: bool, locale: Locale) -> anyhow::Result<HomePage> {
+    let v = api.call("browse", in_locale(json!({ "continuation": token }), locale), auth).await?;
     let sec = &v["continuationContents"]["sectionListContinuation"];
     Ok(HomePage { chips: vec![], shelves: shelves(&sec["contents"]), continuation: continuation(sec) })
 }
@@ -2159,6 +2175,28 @@ pub async fn playlists_with(api: &Api, video_id: &str) -> anyhow::Result<HashSet
 /// The playlists `playlist/get_add_to_playlist` ticks, by id (no "VL"); `None` when it
 /// lists none at all, which is no answer.
 fn playlists_holding(value: &Value) -> Option<HashSet<String>> {
+    let options = playlist_options(value);
+    (!options.is_empty()).then(|| options.into_iter().filter(|o| o.has).map(|o| o.id).collect())
+}
+
+/// One of the account's playlists a song can go in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistOption {
+    pub id: String,
+    /// `None` when YouTube left it out.
+    pub title: Option<String>,
+    /// Whether the song is in it already.
+    pub has: bool,
+}
+
+/// The playlists the account can add to, in youtube.com's order, and whether each has the
+/// song: what [`playlists_with`] reads, with the ones that don't have it too.
+pub async fn playlists_for(api: &Api, video_id: &str) -> anyhow::Result<Vec<PlaylistOption>> {
+    let body = json!({"videoIds": [video_id], "excludeWatchLater": true});
+    Ok(playlist_options(&api.call_youtube_signed_in("playlist/get_add_to_playlist", body).await?))
+}
+
+fn playlist_options(value: &Value) -> Vec<PlaylistOption> {
     fn options<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
         match v {
             Value::Object(m) => match m.get("playlistAddToOptionRenderer") {
@@ -2171,17 +2209,24 @@ fn playlists_holding(value: &Value) -> Option<HashSet<String>> {
     }
     let mut found = Vec::new();
     options(value, &mut found);
-    if found.is_empty() {
-        return None;
-    }
-    Some(
-        found
-            .into_iter()
-            .filter(|o| o["containsSelectedVideos"].as_str() == Some("ALL"))
-            .filter_map(|o| o["playlistId"].as_str())
-            .map(|id| id.strip_prefix("VL").unwrap_or(id).to_owned())
-            .collect(),
-    )
+    found
+        .into_iter()
+        .filter_map(|o| {
+            let id = o["playlistId"].as_str()?;
+            Some(PlaylistOption {
+                id: id.strip_prefix("VL").unwrap_or(id).to_owned(),
+                title: o["title"]["simpleText"].as_str().map(str::to_owned).or_else(|| text(&o["title"])),
+                has: o["containsSelectedVideos"].as_str() == Some("ALL"),
+            })
+        })
+        .collect()
+}
+
+/// Who can see one of the account's own playlists: `PRIVATE`, `UNLISTED` or `PUBLIC`, as
+/// its edit header says. `None` when it doesn't, or the playlist isn't the account's.
+pub async fn playlist_privacy(api: &Api, id: &str) -> anyhow::Result<Option<String>> {
+    let page = api.call_signed_in("browse", json!({"browseId": format!("VL{id}")})).await?;
+    Ok(find_key(&page, "musicPlaylistEditHeaderRenderer").and_then(|h| h["privacy"].as_str()).map(str::to_owned))
 }
 
 /// A refused add that offers to add the songs anyway (a toast for one, a dialog for
@@ -3009,6 +3054,8 @@ mod tests {
         let option = |id: &str, has: &str| json!({"playlistAddToOptionRenderer": {"playlistId": id, "containsSelectedVideos": has}});
         let answer = json!({"contents": [{"addToPlaylistRenderer": {"playlists": [option("PLa", "ALL"), option("VLPLb", "ALL"), option("PLc", "NONE")]}}]});
         assert_eq!(playlists_holding(&answer), Some(HashSet::from(["PLa".to_owned(), "PLb".to_owned()])));
+        let named = json!([{"playlistAddToOptionRenderer": {"playlistId": "PLd", "title": {"simpleText": "Mine"}, "containsSelectedVideos": "NONE"}}]);
+        assert_eq!(playlist_options(&named), vec![PlaylistOption { id: "PLd".into(), title: Some("Mine".into()), has: false }]);
         // Listing none at all isn't an answer: the dialog can't tell which to tick.
         assert_eq!(playlists_holding(&json!({"contents": []})), None);
     }

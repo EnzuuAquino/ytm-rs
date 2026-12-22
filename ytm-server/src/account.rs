@@ -247,14 +247,14 @@ async fn check_session(app: &Shared) {
 }
 
 /// A signed-in request failed: if it came back signed out, check the session meanwhile.
-fn after_failure(app: &Shared) {
+pub(crate) fn after_failure(app: &Shared) {
     if app.api.take_signed_out() {
         let app = app.clone();
         tokio::spawn(async move { check_session(&app).await });
     }
 }
 
-fn signed_in(app: &Shared) -> Result<Arc<Session>, Error> {
+pub(crate) fn signed_in(app: &Shared) -> Result<Arc<Session>, Error> {
     app.api.account().ok_or_else(|| Error(StatusCode::CONFLICT, "not signed in".into()))
 }
 

@@ -23,11 +23,22 @@ pub struct CollectionDto {
     pub thumbs: Vec<Thumb>,
     pub count: Option<u64>,
     pub tracks: Vec<Track>,
+    /// The account's own playlist: its songs and details can be changed.
+    pub owned: bool,
+    /// Its songs can be moved: it's not in one of YouTube Music's automatic orders.
+    pub movable: bool,
+    /// Each song's entry in an own playlist, which removing and moving it take.
+    pub set_ids: Vec<Option<String>>,
 }
 
 impl From<Collection> for CollectionDto {
     fn from(c: Collection) -> Self {
+        // Liked Music and saved episodes look like own playlists, but change only by likes.
+        let owned = c.owned && !c.is_album && !matches!(c.id.as_str(), "LM" | "SE");
         Self {
+            owned,
+            movable: owned && (c.sorts.is_empty() || c.sorts.iter().any(|s| s.on && s.manual)),
+            set_ids: if owned { c.set_ids } else { Vec::new() },
             id: c.id,
             is_album: c.is_album,
             title: c.title,

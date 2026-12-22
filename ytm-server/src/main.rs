@@ -9,7 +9,10 @@ mod account;
 mod audio;
 mod auth;
 mod dto;
+mod home;
 mod lyrics;
+mod playlists;
+mod plays;
 mod pwa;
 mod range;
 mod thumb;
@@ -32,14 +35,13 @@ use ytm_core::ytmapi::Api;
 
 const DEFAULT_ADDR: &str = "127.0.0.1:8787";
 const PAGE: &str = include_str!("../static/index.html");
-/// Songs a playlist answers with at most.
-const PLAYLIST_LIMIT: usize = 200;
 
 pub(crate) struct App {
     api: Arc<Api>,
     streams: Arc<audio::Streams>,
     lyrics: Arc<ytm_core::lyrics::Client>,
     account: Arc<account::Account>,
+    plays: plays::Plays,
     token: String,
     /// The built phone app's files.
     pwa: PathBuf,
@@ -186,15 +188,6 @@ async fn artist(State(app): State<Shared>, Path(id): Path<String>) -> Result<imp
     Ok((no_store(), Json(dto::ArtistDto::from(a))))
 }
 
-async fn playlist(State(app): State<Shared>, Path(id): Path<String>) -> Result<impl IntoResponse, Error> {
-    check_id(&id)?;
-    // A browse id ("VL…") names the same playlist.
-    let id = id.strip_prefix("VL").filter(|s| !s.is_empty()).unwrap_or(&id);
-    // Signed in, the account's own playlists (private ones, Liked Music "LM") open too.
-    let p = ytm::playlist(&app.api, id, app.api.account().is_some(), Some(PLAYLIST_LIMIT)).await.map_err(Error::upstream)?;
-    Ok((no_store(), Json(dto::CollectionDto::from(p))))
-}
-
 #[derive(Deserialize)]
 struct AudioQuery {
     /// `low`: the small stream, for mobile data; `normal`: AAC at 128 kbps; `max`: Premium's
@@ -253,7 +246,7 @@ fn router(app: Shared) -> Router {
         .route("/search", get(search))
         .route("/album/{id}", get(album))
         .route("/artist/{id}", get(artist))
-        .route("/playlist/{id}", get(playlist))
+        .route("/playlist/{id}", get(playlists::get))
         .route("/resolve/{id}", get(resolve))
         .route("/audio/{id}", get(audio))
         .route("/thumb", get(thumb::get))
@@ -262,6 +255,16 @@ fn router(app: Shared) -> Router {
         .route("/account/login", post(account::login))
         .route("/account/logout", post(account::logout))
         .route("/library", get(account::library))
+        .route("/home", get(home::get))
+        .route("/playlists", post(playlists::create))
+        .route("/playlists/for/{song}", get(playlists::options))
+        .route("/playlists/{id}/add", post(playlists::add))
+        .route("/playlists/{id}/remove", post(playlists::remove))
+        .route("/playlists/{id}/move", post(playlists::reorder))
+        .route("/playlists/{id}/details", get(playlists::details).post(playlists::edit))
+        .route("/playlists/{id}/delete", post(playlists::delete))
+        .route("/plays/{song}", post(plays::start))
+        .route("/plays/{song}/time", post(plays::time))
         .route("/history", get(account::history))
         .route("/like/{id}", get(account::get_like).post(account::set_like))
         .fallback(|| async { Error(StatusCode::NOT_FOUND, "no such endpoint".into()) })
@@ -291,7 +294,7 @@ async fn main() -> anyhow::Result<()> {
     let lyrics = Arc::new(ytm_core::lyrics::Client::new(ytm_core::proxy::http(), &dir, None));
     let account = Arc::new(account::Account::new(&dir));
     let streams = Arc::new(audio::Streams::new(api.clone(), account.clone()));
-    let app = Arc::new(App { streams, api, lyrics, account, token, pwa });
+    let app = Arc::new(App { streams, api, lyrics, account, plays: Default::default(), token, pwa });
     if app.api.account().is_some() {
         log::info!("signed in to Google (session kept from before)");
     }
@@ -346,7 +349,7 @@ mod tests {
         let api = Arc::new(Api::new(&dir));
         let lyrics = Arc::new(ytm_core::lyrics::Client::new(reqwest::Client::new(), &dir, None));
         let account = Arc::new(account::Account::new(&dir));
-        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone(), account.clone())), api, lyrics, account, token: T.to_owned(), pwa }))
+        router(Arc::new(App { streams: Arc::new(audio::Streams::new(api.clone(), account.clone())), api, lyrics, account, plays: Default::default(), token: T.to_owned(), pwa }))
     }
 
     fn app() -> Router {
@@ -394,7 +397,7 @@ mod tests {
     #[tokio::test]
     async fn api_needs_the_token() {
         assert_eq!(status("/api/ping", Some(T)).await, StatusCode::OK);
-        for uri in ["/api/account", "/api/library", "/api/history", "/api/like/dQw4w9WgXcQ", "/api/ping", "/api/search?q=x", "/api/resolve/dQw4w9WgXcQ", "/api/audio/dQw4w9WgXcQ", "/api/album/x", "/api/artist/x", "/api/playlist/x"] {
+        for uri in ["/api/home", "/api/playlists/for/dQw4w9WgXcQ", "/api/playlists/PLx/details", "/api/account", "/api/library", "/api/history", "/api/like/dQw4w9WgXcQ", "/api/ping", "/api/search?q=x", "/api/resolve/dQw4w9WgXcQ", "/api/audio/dQw4w9WgXcQ", "/api/album/x", "/api/artist/x", "/api/playlist/x"] {
             assert_eq!(status(uri, None).await, StatusCode::UNAUTHORIZED, "{uri}");
             assert_eq!(status(uri, Some("wrong")).await, StatusCode::UNAUTHORIZED, "{uri}");
             assert_eq!(status(&format!("{uri}{}token=nope", if uri.contains('?') { '&' } else { '?' }), None).await, StatusCode::UNAUTHORIZED, "{uri}");
@@ -410,6 +413,28 @@ mod tests {
         assert_eq!(status(&format!("/api/audio/bad%21id%21%21%21?token={T}"), None).await, StatusCode::BAD_REQUEST);
         assert_eq!(status("/api/album/a.b", Some(T)).await, StatusCode::BAD_REQUEST);
         assert_eq!(status("/api/like/short", Some(T)).await, StatusCode::BAD_REQUEST);
+    }
+
+    async fn post_status(uri: &str, body: &str) -> StatusCode {
+        use tower::ServiceExt;
+        let req = Request::post(uri).header(header::AUTHORIZATION, format!("Bearer {T}")).header(header::CONTENT_TYPE, "application/json");
+        app().oneshot(req.body(Body::from(body.to_owned())).unwrap()).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn playlist_changes_are_checked_first() {
+        // Refused without the network: what's asked is wrong, or nobody is signed in.
+        assert_eq!(post_status("/api/playlists", r#"{"title":" "}"#).await, StatusCode::BAD_REQUEST);
+        assert_eq!(post_status("/api/playlists", r#"{"title":"a","songs":["short"]}"#).await, StatusCode::BAD_REQUEST);
+        assert_eq!(post_status("/api/playlists", r#"{"title":"a"}"#).await, StatusCode::CONFLICT);
+        assert_eq!(post_status("/api/playlists/PLx/add", r#"{"songs":[]}"#).await, StatusCode::BAD_REQUEST);
+        assert_eq!(post_status("/api/playlists/PLx/add", r#"{"songs":["dQw4w9WgXcQ"]}"#).await, StatusCode::CONFLICT);
+        assert_eq!(post_status("/api/playlists/PLx/details", r#"{"title":"a","description":"","privacy":"SECRET"}"#).await, StatusCode::BAD_REQUEST);
+        assert_eq!(post_status("/api/playlists/P.x/delete", "").await, StatusCode::BAD_REQUEST);
+        assert_eq!(post_status("/api/playlists/LM/delete", "").await, StatusCode::BAD_REQUEST);
+        assert_eq!(post_status("/api/playlists/PLx/delete", "").await, StatusCode::CONFLICT);
+        assert_eq!(post_status("/api/plays/dQw4w9WgXcQ", "").await, StatusCode::CONFLICT);
+        assert_eq!(post_status("/api/plays/nope/time", r#"{"from":0,"to":10,"elapsed":10,"last":false}"#).await, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
