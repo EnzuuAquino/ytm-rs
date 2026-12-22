@@ -16,8 +16,8 @@ Propuesta aprobada por Enzo el 2026-12-21 ("Los 5 puntos").
 - [x] PWA: corazón en el reproductor grande; "Agregar a Me gusta" en el menú ⋮
 - [x] PWA: con Premium se escucha en `max`; descargas con calidad "Máxima"
 - [x] Pruebas: `cargo test`/`clippy` de ytm-server, `npm test`, build, prueba con servidor simulado (Playwright, Pixel 7)
-- [ ] Instalar en la PC (detener servidor, compilar `ytm-rs` y `ytm-server`, `npm run build`, arrancar)
-- [ ] Enzo: conectar la cuenta en la PC
+- [x] Instalar en la PC (detener servidor, compilar `ytm-rs` y `ytm-server`, `npm run build`, arrancar)
+- [x] Enzo: conectar la cuenta en la PC (2026-12-22: biblioteca y Me gusta visibles por Tailscale)
 - [ ] Enzo: probar en el celu (biblioteca, Me gusta, reiniciar PC y sigue conectada, cerrar sesión)
 - [ ] Commit final, PR y merge (con OK de Enzo)
 
