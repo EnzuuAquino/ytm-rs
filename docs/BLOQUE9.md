@@ -18,8 +18,10 @@ Propuesta aprobada por Enzo el 2026-12-21 ("Los 5 puntos").
 - [x] Pruebas: `cargo test`/`clippy` de ytm-server, `npm test`, build, prueba con servidor simulado (Playwright, Pixel 7)
 - [x] Instalar en la PC (detener servidor, compilar `ytm-rs` y `ytm-server`, `npm run build`, arrancar)
 - [x] Enzo: conectar la cuenta en la PC (2026-12-22: biblioteca y Me gusta visibles por Tailscale)
-- [ ] Enzo: probar en el celu (biblioteca, Me gusta, reiniciar PC y sigue conectada, cerrar sesión)
-- [ ] Commit final, PR y merge (con OK de Enzo)
+- [x] Enzo: en el celu se ven la biblioteca y los Me gusta (2026-12-22)
+- [ ] Sin confirmar: corazón del reproductor, Cerrar sesión, sesión después de reiniciar la PC
+- [ ] Sin probar con cuenta real: calidad Máxima (Enzo no tiene Premium)
+- [x] Commit final, PR y merge (OK de Enzo 2026-12-22)
 
 ## Cómo se usa
 
