@@ -29,7 +29,7 @@ Fork de ytm-rs para escuchar YouTube Music desde el celu (PWA) con un servidor p
 
 ## Próximo paso
 
-Bloque 11, rama `claude/project-thread-ejugf6`: instalarlo en la PC (solo cambia la PWA: `cd pwa; npm ci; npm run build`) y
+Bloque 11, rama `claude/project-thread-ejugf6`: ya instalado en la PC (rama local `bloque-11-audio`; solo cambia la PWA). Falta
 que Enzo lo pruebe en el celu. El ecualizador se queda solo si pasa la prueba con la pantalla bloqueada. Queda para después
 la app Android nativa. Siguen por confirmar los pendientes del Bloque 9.
 

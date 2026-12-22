@@ -11,7 +11,7 @@ Propuesta aprobada por Enzo el 2026-12-22 ("Los 4 puntos"). Solo cambia la PWA; 
 - [x] Ecualizador mínimo a prueba (ajustes listos y medición de cortes); apagado de entrada
 - [x] Pantalla "Sonido" desde el reproductor grande y Biblioteca
 - [x] Pruebas: `npm test`, build y servidor simulado
-- [ ] Instalar en la PC
+- [x] Instalar en la PC (2026-12-22, rama local `bloque-11-audio`)
 - [ ] Enzo: prueba en el celu, con el ecualizador 20 a 30 minutos con la pantalla bloqueada
 - [ ] Según la prueba: completar el ecualizador (10 bandas a mano) o sacarlo
 - [ ] PR y merge (con OK de Enzo)
