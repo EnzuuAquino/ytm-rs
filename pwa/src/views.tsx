@@ -1,45 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { api } from "./api";
-import { Artists, CardRow, Status, TrackList, useLoad } from "./components";
+import { Artists, CardRow, SearchBar, Status, TrackList, useLoad } from "./components";
 import { DownloadButton } from "./dlui";
 import { useDownloads, useOnline } from "./downloads";
 import { Icon } from "./icons";
 import { MoreButton } from "./menu";
 import { usePlayer } from "./player";
+import { PlaylistEditor } from "./playlistsui";
 import { go, href } from "./router";
 import type { Collection } from "./types";
 import { compact, thumb } from "./util";
 
 export function SearchView({ q }: { q: string }) {
-  const [text, setText] = useState(q);
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    setText(q);
-  }, [q]);
   const { data, error, loading } = useLoad("search:" + q, (s) => (q ? api.search(q, s) : Promise.resolve(null)));
   const online = useOnline();
 
   return (
     <div className="page">
-      <form
-        className="searchbar"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const v = text.trim();
-          if (v) go({ name: "search", q: v });
-          input.current?.blur();
-        }}
-      >
-        <input
-          ref={input}
-          type="search"
-          enterKeyHint="search"
-          placeholder="Buscar canciones, álbumes, artistas"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          autoFocus={!q}
-        />
-      </form>
+      <SearchBar q={q} focus={!q} />
       {!online && (
         <p className="msg">
           Sin conexión. Podés escuchar lo que descargaste en <a className="link" href={href({ name: "downloads" })}>Descargas</a>.
@@ -65,14 +43,20 @@ export function SearchView({ q }: { q: string }) {
 }
 
 export function CollectionView({ id, kind }: { id: string; kind: "album" | "playlist" }) {
-  const loaded = useLoad(kind + ":" + id, (s) => (kind === "album" ? api.album(id, s) : api.playlist(id, s)));
+  const online = useOnline();
+  const [version, setVersion] = useState(0);
+  const [editing, setEditing] = useState(false);
+  /** Changes made here since it loaded: YouTube Music can take a while to answer with them. */
+  const [edits, setEdits] = useState<Partial<Collection>>({});
+  const loaded = useLoad(`${kind}:${id}:${version}`, (s) => (kind === "album" ? api.album(id, s) : api.playlist(id, s)));
   const { songs, groups } = useDownloads();
   // With no connection, a downloaded album or playlist shows what the phone kept of it.
   const kept = loaded.error ? groups.get(id) : undefined;
-  const data: Collection | undefined = loaded.data ?? (kept && {
+  const data: Collection | undefined = loaded.data ? { ...loaded.data, ...edits } : (kept && {
     id: kept.id, is_album: kept.kind === "album", title: kept.title, subtitle: kept.sub, artists: kept.artists, description: null,
     thumbs: kept.thumbs, count: kept.ids.length,
     tracks: kept.ids.flatMap((sid) => { const s = songs.get(sid); return s?.state === "done" ? [s.track] : []; }),
+    owned: false, movable: false, set_ids: [],
   });
   const error = kept ? undefined : loaded.error;
   const loading = loaded.loading && !kept;
@@ -84,7 +68,17 @@ export function CollectionView({ id, kind }: { id: string; kind: "album" | "play
     <div className="page">
       <Status loading={loading} error={error} />
       {kept && <p className="msg">Sin conexión: se ven las canciones descargadas.</p>}
-      {data && (
+      {data && editing && data.owned && (
+        <PlaylistEditor
+          key={version}
+          data={data}
+          onChange={(c) => setEdits((e) => ({ ...e, ...c }))}
+          onReload={() => { setEdits({}); setVersion((v) => v + 1); }}
+          onDeleted={() => go({ name: "library" }, true)}
+          onClose={() => setEditing(false)}
+        />
+      )}
+      {data && !(editing && data.owned) && (
         <>
           <header className="hero">
             <img src={thumb(data.thumbs, 544)} alt="" />
@@ -100,6 +94,9 @@ export function CollectionView({ id, kind }: { id: string; kind: "album" | "play
                   <Icon name="shuffle" size={18} /> Aleatorio
                 </button>
                 {!kept && group && <DownloadButton tracks={data.tracks} group={group} />}
+                {data.owned && online && (
+                  <button className="play ghost" onClick={() => setEditing(true)}><Icon name="edit" size={18} /> Editar</button>
+                )}
                 {data.tracks.length > 0 && (
                   <MoreButton
                     label={data.is_album ? "Más opciones del álbum" : "Más opciones de la playlist"}
@@ -109,6 +106,7 @@ export function CollectionView({ id, kind }: { id: string; kind: "album" | "play
               </div>
             </div>
           </header>
+          {data.owned && data.tracks.length === 0 && <p className="msg">Está vacía. Agregale canciones desde el menú ⋮ de cualquier canción.</p>}
           <TrackList tracks={data.tracks} numbered={data.is_album} showAlbum={!data.is_album} />
         </>
       )}

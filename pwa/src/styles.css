@@ -177,3 +177,25 @@ main { padding-bottom: calc(var(--bar) + 16px + env(safe-area-inset-bottom)); }
 .likedrow .sub { color: var(--dim); font-size: 13px; }
 .icon.like.on::after { display: none; }
 .headright { display: flex; align-items: center; }
+
+/* Block 10: playlists and Home */
+.moods { display: flex; gap: 8px; overflow-x: auto; margin: 12px -14px 0; padding: 0 14px; scrollbar-width: none; }
+.moods::-webkit-scrollbar { display: none; }
+.moods .chip { flex: none; }
+.tracks.columns { display: grid; grid-auto-flow: column; grid-auto-columns: min(88%, 360px); column-gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.tracks.columns::-webkit-scrollbar { display: none; }
+.tracks.columns .track { min-width: 0; scroll-snap-align: start; }
+.sheet { max-height: 85dvh; overflow-y: auto; }
+/* At the top, so the phone's keyboard doesn't cover the name being typed. */
+.sheetback.top { align-items: flex-start; }
+.sheetback.top .sheet { border-radius: 0 0 14px 14px; padding-top: calc(8px + env(safe-area-inset-top)); animation: none; max-height: 75dvh; }
+.sheetitem .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plform { display: flex; flex-direction: column; gap: 12px; padding: 10px 8px; }
+.plform p { margin: 0; }
+.plform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); }
+.plform input, .plform textarea, .plform select {
+  width: 100%; padding: 10px 12px; font: inherit; font-size: 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); outline: none; resize: vertical;
+}
+.plform input:focus, .plform textarea:focus, .plform select:focus { border-color: var(--accent); }
+.switchrow { display: flex; align-items: center; gap: 14px; margin: 26px 0 8px; cursor: pointer; }
+.switchrow input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }

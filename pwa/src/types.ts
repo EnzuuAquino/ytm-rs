@@ -42,6 +42,29 @@ export interface Collection {
   thumbs: Thumb[];
   count: number | null;
   tracks: Track[];
+  /** The account's own playlist, which it can change. */
+  owned: boolean;
+  /** Its songs can be moved: it isn't in one of YouTube Music's automatic orders. */
+  movable: boolean;
+  /** Each song's entry in an own playlist; empty for the rest. */
+  set_ids: (string | null)[];
+}
+
+export type Privacy = "PRIVATE" | "UNLISTED" | "PUBLIC";
+
+/** A playlist a song can go in; `has`: it's there already (`null`: unknown). */
+export interface PlaylistChoice { id: string; title: string; has: boolean | null }
+
+export interface Shelf {
+  title: string;
+  kind: { Cards: Card[] } | { Songs: { tracks: Track[]; rows: number } };
+}
+
+export interface Home {
+  /** Filters. A selected one's `params` are those of Home without it. */
+  chips: { title: string; params: string | null; selected: boolean }[];
+  shelves: Shelf[];
+  more: string | null;
 }
 
 /** The Google account signed in on the PC (see ytm-server/src/account.rs). */

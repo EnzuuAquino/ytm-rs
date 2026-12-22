@@ -5,7 +5,8 @@ import { api } from "./api";
 import { CardRow, Status, TrackList, useLoad } from "./components";
 import { useOnline } from "./downloads";
 import { Icon } from "./icons";
-import { useToast } from "./menu";
+import { useMenu, useToast } from "./menu";
+import { setReportPlays, useReportPlays } from "./plays";
 import { href } from "./router";
 import type { Account } from "./types";
 
@@ -91,7 +92,22 @@ function History() {
   );
 }
 
+/** Whether what's played here goes to the account's YouTube history. */
+function HistorySwitch() {
+  const on = useReportPlays();
+  return (
+    <label className="switchrow">
+      <input type="checkbox" role="switch" checked={on} onChange={(e) => setReportPlays(e.target.checked)} />
+      <div className="meta">
+        <div>Mandar lo que escucho a mi historial</div>
+        <div className="small">Así tu Inicio aprende de lo que escuchás en este dispositivo. Lo que escuches sin conexión no se manda.</div>
+      </div>
+    </label>
+  );
+}
+
 function Signed() {
+  const menu = useMenu();
   const { data, error, loading } = useLoad("library", (s) => api.library(s));
   return (
     <>
@@ -104,6 +120,7 @@ function Signed() {
           </div>
         </a>
       </section>
+      <p><button className="chip" onClick={() => menu({ title: "Nueva playlist", sub: "", thumbs: [], tracks: [], pick: true })}>+ Nueva playlist</button></p>
       <Status loading={loading} error={error} />
       {data && (
         <>
@@ -113,6 +130,7 @@ function Signed() {
           {data.playlists.length + data.albums.length + data.artists.length === 0 && <p className="msg">Tu biblioteca está vacía.</p>}
         </>
       )}
+      <HistorySwitch />
       <History />
     </>
   );

@@ -18,8 +18,6 @@ Ideas pospuestas, por bloque.
 
 - Radio al terminar la lista (`ytm_core::ytm::radio` ya existe; falta un endpoint).
 - Paginación en la interfaz (más resultados, más lanzamientos).
-- Playlists propias y biblioteca (necesitan login).
-- Pantalla de inicio con recomendaciones (home de YouTube Music).
 - Probar en iPhone y elegir AAC ahí.
 
 ## Del Bloque 5 (fuera de casa)
@@ -58,10 +56,17 @@ Ideas pospuestas, por bloque.
 
 ## Del Bloque 9 (cuenta de Google)
 
-- Crear, editar y borrar playlists; agregar canciones a una playlist.
-- Inicio personalizado (recomendaciones de tu cuenta) y búsqueda con tu cuenta.
-- Mandar lo escuchado al historial de YouTube (`report_play`), opcional.
+- Búsqueda con tu cuenta.
 - Varias cuentas o canales de marca.
 - Iniciar sesión sin ir a la PC (p. ej. pegando cookies), si alguna vez hace falta.
 - Ver y quitar el Me gusta desde el menú ⋮ (hoy solo agrega; quitar, desde el reproductor).
-- Más de 200 canciones en "Me gusta" y playlists largas (paginación).
+- Más de 200 canciones en "Me gusta" y en playlists de otros (paginación).
+
+## Del Bloque 10 (playlists e Inicio)
+
+- Cambiar la portada de una playlist, playlists colaborativas y elegir el orden automático.
+- Guardar en la biblioteca álbumes o playlists de otros, y seguir artistas.
+- Desplazar la lista sola al arrastrar cerca del borde (playlists largas).
+- Deshacer después de quitar una canción de una playlist.
+- Que la descarga de una playlist se actualice al editarla.
+- Mandar al historial lo escuchado sin conexión, al volver a tener señal.

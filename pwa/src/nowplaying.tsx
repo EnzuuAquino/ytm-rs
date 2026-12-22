@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { Artists } from "./components";
+import { useEffect, useState } from "react";
+import { useAccount } from "./account";
+import { Artists, songTarget } from "./components";
 import { usePlayer, useTime } from "./player";
 import { href } from "./router";
 import { DownloadMark } from "./dlui";
 import { downloads, useDownloads, useOnline } from "./downloads";
 import { Icon } from "./icons";
 import { LikeButton } from "./accountui";
+import { useMenu } from "./menu";
 import { LyricsPanel } from "./lyricsui";
+import { useDragSort } from "./sort";
 import { duration, thumb } from "./util";
 
 function Seek() {
@@ -46,33 +49,8 @@ function QueueList() {
   const p = usePlayer();
   const online = useOnline();
   useDownloads();
-  const [drag, setDrag] = useState<{ from: number; dy: number; h: number } | null>(null);
-  const start = useRef(0);
   const n = p.queue.length;
-  const target = drag ? Math.min(n - 1, Math.max(0, drag.from + Math.round(drag.dy / drag.h))) : -1;
-
-  const down = (i: number) => (e: PointerEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    start.current = e.clientY;
-    const row = e.currentTarget.closest("li");
-    setDrag({ from: i, dy: 0, h: row?.getBoundingClientRect().height || 62 });
-  };
-  const moveTo = (e: PointerEvent<HTMLButtonElement>) => {
-    if (drag) setDrag({ ...drag, dy: e.clientY - start.current });
-  };
-  const up = () => {
-    if (drag && target !== drag.from) p.move(drag.from, target);
-    setDrag(null);
-  };
-
-  const shift = (i: number) => {
-    if (!drag) return undefined;
-    if (i === drag.from) return `translateY(${drag.dy}px)`;
-    if (drag.from < i && i <= target) return `translateY(${-drag.h}px)`;
-    if (target <= i && i < drag.from) return `translateY(${drag.h}px)`;
-    return undefined;
-  };
+  const { dragging, handle, shift } = useDragSort(n, p.move);
 
   return (
     <section className="queue">
@@ -80,16 +58,16 @@ function QueueList() {
         <h2>A continuación</h2>
         {n > 1 && <button className="chip" onClick={p.clearQueue}>Limpiar</button>}
       </div>
-      <ul className={drag ? "tracks sorting" : "tracks"}>
+      <ul className={dragging !== null ? "tracks sorting" : "tracks"}>
         {p.queue.map((it, i) => {
           const q = it.track;
           const now = i === p.index;
           return (
             <li
               key={it.key}
-              className={(now ? "track now" : "track") + (drag?.from === i ? " dragging" : "") + (!online && !downloads.isDone(q.id) ? " off" : "")}
+              className={(now ? "track now" : "track") + (dragging === i ? " dragging" : "") + (!online && !downloads.isDone(q.id) ? " off" : "")}
               style={{ transform: shift(i) }}
-              onClick={() => !drag && p.jump(i)}
+              onClick={() => dragging === null && p.jump(i)}
             >
               <img src={thumb(q.thumbs, 96)} alt="" loading="lazy" />
               <div className="meta">
@@ -108,10 +86,7 @@ function QueueList() {
                 className="icon handle"
                 aria-label={"Mover " + q.title}
                 onClick={(e) => e.stopPropagation()}
-                onPointerDown={down(i)}
-                onPointerMove={moveTo}
-                onPointerUp={up}
-                onPointerCancel={() => setDrag(null)}
+                {...handle(i)}
               >
                 <Icon name="drag" size={22} />
               </button>
@@ -128,6 +103,9 @@ const LYRICS_KEY = "ytml.showLyrics";
 export function NowPlaying() {
   const p = usePlayer();
   const [open, setOpen] = useState(false);
+  const menu = useMenu();
+  const signedIn = !!useAccount()?.signed_in;
+  const online = useOnline();
   const [showLyrics, setShowLyrics] = useState(() => localStorage.getItem(LYRICS_KEY) === "1");
   const toggleLyrics = () => {
     localStorage.setItem(LYRICS_KEY, showLyrics ? "0" : "1");
@@ -138,7 +116,8 @@ export function NowPlaying() {
   useEffect(() => {
     if (!open) return;
     history.pushState({ player: true }, "");
-    const onPop = () => setOpen(false);
+    // Back from a menu opened over it lands here again: it stays.
+    const onPop = () => { if (!history.state?.player) setOpen(false); };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [open]);
@@ -176,6 +155,9 @@ export function NowPlaying() {
         <button className="icon" onClick={close} aria-label="Cerrar"><Icon name="down" size={30} /></button>
         <span className="small">{p.index + 1} de {p.queue.length}</span>
         <span className="headright">
+        {signedIn && online && (
+          <button className="icon mode" onClick={() => menu({ ...songTarget(t), pick: true })} aria-label="Agregar a playlist"><Icon name="playlist" /></button>
+        )}
         <LikeButton id={t.id} />
         <button
           className={showLyrics ? "icon mode on" : "icon mode"}
